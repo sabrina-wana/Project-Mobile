@@ -4,3 +4,4 @@
  */
 
 export * from './useReports';
+export * from './useLocationTracking';
