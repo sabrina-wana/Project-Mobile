@@ -8,12 +8,16 @@
  * 2. Unidirectional Data Flow (UDF) & Service layer isolation.
  * 3. Immutability & pencegahan direct state mutation.
  * 4. Kesiapan integrasi spasial LBS (Dilla) & UI (Naila).
+ * 5. Keamanan penyimpanan terenkripsi (SecureStore) & offline-first persistence (AsyncStorage).
  */
+
+const fs = require('fs');
+const path = require('path');
 
 console.log('================================================================');
 console.log('CIVIC PULSE — ARCHITECTURE & STATE FLOW VERIFICATION');
 console.log('Role: Sabrina (Lead System Architect & Security Engineer)');
-console.log('Milestone: Pertemuan 9 — Milestone 1 (Inisialisasi Modul LBS)');
+console.log('Milestone: Pertemuan 10 — Milestone 2 (SecureStore & Offline-First)');
 console.log('================================================================\n');
 
 let passedTests = 0;
@@ -145,7 +149,131 @@ assert(stats.inProgress === 2, 'Jumlah status in_progress sinkron');
 assert(stats.pending === 1, 'Jumlah status pending sinkron');
 assert(stats.byRoadDamage === 1 && stats.byFlood === 1 && stats.byPublicFacility === 1, 'Distribusi kategori akurat');
 
+console.log('\n--- Test 5: Security Isolation & Offline-First Persistence (Milestone 2) ---');
+const srcDir = path.join(__dirname, '../src');
+
+function collectSourceFiles(dir) {
+  const entries = fs.readdirSync(dir, { withFileTypes: true });
+  let files = [];
+  for (const entry of entries) {
+    const fullPath = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      files = files.concat(collectSourceFiles(fullPath));
+    } else if (entry.isFile() && /\.(ts|tsx)$/.test(entry.name)) {
+      files.push(fullPath);
+    }
+  }
+  return files;
+}
+
+function stripComments(source) {
+  return source
+    .replace(/\/\*[\s\S]*?\*\//g, '')
+    .replace(/^\s*\/\/.*$/gm, '');
+}
+
+const allSrcFiles = collectSourceFiles(srcDir);
+const secureStoreImporters = allSrcFiles
+  .filter((filePath) => {
+    const content = stripComments(fs.readFileSync(filePath, 'utf-8'));
+    return content.includes('expo-secure-store');
+  })
+  .map((filePath) => path.relative(srcDir, filePath).replace(/\\/g, '/'));
+
+assert(
+  secureStoreImporters.length === 1 &&
+    secureStoreImporters[0] === 'services/secureStorage.ts',
+  'expo-secure-store hanya diimpor di src/services/secureStorage.ts (Service Isolation)'
+);
+
+const asyncStorageImporters = allSrcFiles.filter((filePath) => {
+  const content = stripComments(fs.readFileSync(filePath, 'utf-8'));
+  return content.includes('@react-native-async-storage/async-storage');
+});
+
+const hasSensitiveAsyncStorageUsage = asyncStorageImporters.some((filePath) => {
+  const code = stripComments(fs.readFileSync(filePath, 'utf-8')).toLowerCase();
+  const asyncCallMatches = code.match(/asyncstorage\.(setitem|getitem|mergeitem)\s*\([^)]*\)/g) || [];
+  const writesSensitiveDirect = asyncCallMatches.some(
+    (call) => call.includes('token') || call.includes('nik')
+  );
+  const partializeMatch = code.match(/partialize\s*:\s*\([^)]*\)\s*=>\s*\(\{([\s\S]*?)\}\)/);
+  const partializesSensitive = partializeMatch
+    ? partializeMatch[1].includes('token') || partializeMatch[1].includes('nik')
+    : false;
+  return writesSensitiveDirect || partializesSensitive;
+});
+
+assert(
+  asyncStorageImporters.length > 0 && !hasSensitiveAsyncStorageUsage,
+  'Tidak ada kata token/nik yang ditulis ke AsyncStorage'
+);
+
+const reportTypesCode = stripComments(
+  fs.readFileSync(path.join(srcDir, 'types/report.ts'), 'utf-8')
+).toLowerCase();
+assert(
+  !reportTypesCode.includes('nik') && !reportTypesCode.includes('token'),
+  'Type Report tidak menyimpan data sensitif (token/nik)'
+);
+
+const reportStoreCode = fs.readFileSync(
+  path.join(srcDir, 'store/useReportStore.ts'),
+  'utf-8'
+);
+assert(
+  reportStoreCode.includes('persist(') &&
+    reportStoreCode.includes('createJSONStorage') &&
+    reportStoreCode.includes("'civic-pulse-reports'"),
+  'useReportStore menggunakan persist + createJSONStorage dengan name civic-pulse-reports'
+);
+
+const partializeRegex = /partialize\s*:\s*\(state\)\s*=>\s*\(\{\s*reports\s*:\s*state\.reports\s*,?\s*\}\)/;
+assert(
+  partializeRegex.test(reportStoreCode),
+  'useReportStore memakai partialize yang hanya menyimpan reports (tanpa isLoading/error/filter/selectedReportId)'
+);
+
+const secureStorageCode = fs.readFileSync(
+  path.join(srcDir, 'services/secureStorage.ts'),
+  'utf-8'
+);
+assert(
+  secureStorageCode.includes('WHEN_UNLOCKED_THIS_DEVICE_ONLY') &&
+    secureStorageCode.includes('SECURE_KEYS') &&
+    secureStorageCode.includes('try') &&
+    secureStorageCode.includes('catch'),
+  'secureStorage.ts memakai SECURE_KEYS, WHEN_UNLOCKED_THIS_DEVICE_ONLY, dan try/catch defensif'
+);
+
+const sessionStoreCode = fs.readFileSync(
+  path.join(srcDir, 'store/useSessionStore.ts'),
+  'utf-8'
+);
+assert(
+  sessionStoreCode.includes('nikMasked') &&
+    sessionStoreCode.includes('maskNik') &&
+    sessionStoreCode.includes('isHydrated'),
+  'useSessionStore hanya menyimpan nikMasked serta mengelola isHydrated'
+);
+
+const rootLayoutCode = fs.readFileSync(
+  path.join(srcDir, 'app/_layout.tsx'),
+  'utf-8'
+);
+assert(
+  rootLayoutCode.includes('hydrate()') &&
+    rootLayoutCode.includes('isHydrated') &&
+    rootLayoutCode.includes('useEffect') &&
+    rootLayoutCode.includes('return () =>'),
+  '_layout.tsx memanggil hydrate() dalam useEffect dengan cleanup dan menahan render sebelum isHydrated'
+);
+
 console.log('\n================================================================');
 console.log(`HASIL VERIFIKASI: ${passedTests}/${totalTests} Pengujian Berhasil Lolos 100%!`);
 console.log('Arsitektur siap diserahkan ke Naila (Frontend) & Dilla (Spatial/LBS).');
 console.log('================================================================\n');
+
+if (passedTests !== totalTests) {
+  process.exit(1);
+}
