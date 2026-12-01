@@ -7,8 +7,9 @@
  * Dioptimasi dengan React.memo untuk meminimalkan re-render FlatList.
  */
 
-import React, { useMemo } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
+  Image,
   StyleSheet,
   Text,
   TouchableOpacity,
@@ -72,6 +73,12 @@ const ReportCardComponent: React.FC<ReportCardProps> = ({
   onLocationPress,
   onStatusChange,
 }) => {
+  const [imageLoadFailed, setImageLoadFailed] = useState(false);
+
+  useEffect(() => {
+    setImageLoadFailed(false);
+  }, [report.imageUrl]);
+
   // Format tanggal ter-memoize untuk efisiensi
   const formattedDate = useMemo(() => {
     try {
@@ -155,6 +162,28 @@ const ReportCardComponent: React.FC<ReportCardProps> = ({
       <Text style={styles.description} numberOfLines={3}>
         {report.description}
       </Text>
+
+      {/* 2b. Lampiran Foto Laporan (jika tersedia) */}
+      {report.imageUrl ? (
+        <View style={styles.attachmentWrapper}>
+          {imageLoadFailed ? (
+            <View style={styles.attachmentFallback}>
+              <Text style={styles.attachmentFallbackText}>
+                🖼️ Lampiran foto lokal tidak tersedia di cache perangkat
+              </Text>
+            </View>
+          ) : (
+            <Image
+              source={{ uri: report.imageUrl }}
+              style={styles.attachmentImage}
+              resizeMode="cover"
+              onError={() => setImageLoadFailed(true)}
+              accessible={true}
+              accessibilityLabel={`Foto lampiran laporan ${report.title}`}
+            />
+          )}
+        </View>
+      ) : null}
 
       {/* 3. Informasi Lokasi Spasial (Disiapkan untuk LBS Dilla) */}
       <TouchableOpacity
@@ -303,6 +332,29 @@ const styles = StyleSheet.create({
     color: '#475569',
     lineHeight: 18,
     marginBottom: 10,
+  },
+  attachmentWrapper: {
+    borderRadius: 10,
+    overflow: 'hidden',
+    borderWidth: 1,
+    borderColor: '#E2E8F0',
+    marginBottom: 10,
+    backgroundColor: '#F8FAFC',
+  },
+  attachmentImage: {
+    width: '100%',
+    height: 150,
+    backgroundColor: '#E2E8F0',
+  },
+  attachmentFallback: {
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    backgroundColor: '#F1F5F9',
+  },
+  attachmentFallbackText: {
+    fontSize: 11,
+    color: '#64748B',
+    fontStyle: 'italic',
   },
   locationContainer: {
     flexDirection: 'row',
