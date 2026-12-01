@@ -1,10 +1,12 @@
 
 import React, { useCallback, useMemo, useRef, useState } from 'react';
+import * as ImagePicker from 'expo-image-picker';
 import {
   ActivityIndicator,
   Alert,
   FlatList,
   KeyboardAvoidingView,
+  Linking,
   ListRenderItem,
   Modal,
   Platform,
@@ -22,6 +24,7 @@ import {
   InteractiveMap,
   InteractiveMapHandle,
   ReportCard,
+  ReportPhotoPicker,
   StatsOverview,
 } from '../components';
 import { useLocationTracking } from '../hooks';
@@ -83,6 +86,9 @@ export default function CivicPulseDashboard() {
   const [newLat, setNewLat] = useState('-7.9600');
   const [newLng, setNewLng] = useState('112.6300');
   const [reporterName, setReporterName] = useState('');
+  const [selectedImageUri, setSelectedImageUri] = useState<string | null>(null);
+  const [isPickingImage, setIsPickingImage] = useState(false);
+  const [photoError, setPhotoError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Status apakah filter saat ini sedang aktif
@@ -163,8 +169,129 @@ export default function CivicPulseDashboard() {
     selectReport(null);
   }, [selectReport]);
 
+  // Handler: Tutup modal dengan aman (cegah penutupan saat proses async berjalan)
+  const handleOpenModal = useCallback(() => {
+    setPhotoError(null);
+    setIsModalOpen(true);
+  }, []);
+
+  const handleCloseModal = useCallback(() => {
+    if (isSubmitting || isPickingImage) {
+      return;
+    }
+    setPhotoError(null);
+    setIsModalOpen(false);
+  }, [isSubmitting, isPickingImage]);
+
+  // Handler: Pemilihan foto Just-In-Time Permission (Galeri & Kamera)
+  const launchPhotoPicker = useCallback(
+    async (source: 'gallery' | 'camera') => {
+      if (isSubmitting || isPickingImage) {
+        return;
+      }
+
+      setPhotoError(null);
+      setIsPickingImage(true);
+
+      try {
+        const permission =
+          source === 'camera'
+            ? await ImagePicker.requestCameraPermissionsAsync()
+            : await ImagePicker.requestMediaLibraryPermissionsAsync();
+
+        if (!permission.granted) {
+          const sourceName = source === 'camera' ? 'kamera' : 'galeri foto';
+          const deniedMessage = permission.canAskAgain
+            ? `Izin akses ${sourceName} diperlukan untuk melampirkan foto pada laporan warga.`
+            : `Izin akses ${sourceName} ditolak permanen. Buka Pengaturan perangkat untuk mengaktifkannya kembali.`;
+
+          setPhotoError(deniedMessage);
+
+          if (!permission.canAskAgain && Platform.OS !== 'web') {
+            Alert.alert('Izin Diperlukan', deniedMessage, [
+              { text: 'Tutup', style: 'cancel' },
+              {
+                text: 'Buka Pengaturan',
+                onPress: () => {
+                  Linking.openSettings().catch(() => {});
+                },
+              },
+            ]);
+          } else {
+            Alert.alert('Izin Ditolak', deniedMessage);
+          }
+          return;
+        }
+
+        const pickerOptions: ImagePicker.ImagePickerOptions = {
+          mediaTypes: ['images'],
+          allowsEditing: true,
+          quality: 0.8,
+        };
+
+        const result =
+          source === 'camera'
+            ? await ImagePicker.launchCameraAsync(pickerOptions)
+            : await ImagePicker.launchImageLibraryAsync(pickerOptions);
+
+        if (result.canceled) {
+          return;
+        }
+
+        const asset = result.assets?.[0];
+        if (!asset?.uri) {
+          const invalidAssetMsg =
+            'Foto tidak dapat dibaca dari perangkat. Silakan coba pilih foto lain.';
+          setPhotoError(invalidAssetMsg);
+          Alert.alert('Gagal Memilih Foto', invalidAssetMsg);
+          return;
+        }
+
+        setSelectedImageUri(asset.uri);
+      } catch (err: unknown) {
+        const fallbackMsg =
+          source === 'camera'
+            ? 'Gagal membuka kamera. Pastikan perangkat memiliki kamera atau pilih foto dari galeri.'
+            : 'Gagal memilih foto dari galeri. Silakan coba lagi.';
+        const errMsg =
+          err instanceof Error && err.message.trim().length > 0
+            ? `${fallbackMsg} (${err.message})`
+            : fallbackMsg;
+        setPhotoError(errMsg);
+        Alert.alert('Pemilihan Foto Gagal', fallbackMsg);
+      } finally {
+        setIsPickingImage(false);
+      }
+    },
+    [isSubmitting, isPickingImage]
+  );
+
+  const handlePickFromGallery = useCallback(() => {
+    void launchPhotoPicker('gallery');
+  }, [launchPhotoPicker]);
+
+  const handleTakePhoto = useCallback(() => {
+    void launchPhotoPicker('camera');
+  }, [launchPhotoPicker]);
+
+  const handleRemovePhoto = useCallback(() => {
+    if (isSubmitting || isPickingImage) {
+      return;
+    }
+    setSelectedImageUri(null);
+    setPhotoError(null);
+  }, [isSubmitting, isPickingImage]);
+
+  const handleDismissPhotoError = useCallback(() => {
+    setPhotoError(null);
+  }, []);
+
   // Handler: Pengiriman Laporan Baru
   const handleCreateReport = useCallback(async () => {
+    if (isSubmitting || isPickingImage) {
+      return;
+    }
+
     if (!newTitle.trim()) {
       Alert.alert('Perhatian', 'Judul laporan warga wajib diisi.');
       return;
@@ -182,6 +309,7 @@ export default function CivicPulseDashboard() {
     }
 
     setIsSubmitting(true);
+    const attachedImageUri = selectedImageUri || undefined;
 
     try {
       await addReport({
@@ -198,6 +326,7 @@ export default function CivicPulseDashboard() {
           name: reporterName.trim() || 'Warga Peduli',
           isAnonymous: !reporterName.trim(),
         },
+        imageUrl: attachedImageUri,
       });
 
       // Reset form input
@@ -205,11 +334,15 @@ export default function CivicPulseDashboard() {
       setNewDesc('');
       setNewAddress('');
       setReporterName('');
+      setSelectedImageUri(null);
+      setPhotoError(null);
       setIsModalOpen(false);
 
       Alert.alert(
         'Berhasil',
-        'Laporan warga berhasil dicatat dan dipublikasikan!'
+        attachedImageUri
+          ? 'Laporan warga berhasil dicatat! Foto dilampirkan menggunakan URI lokal sementara perangkat.'
+          : 'Laporan warga berhasil dicatat dan dipublikasikan!'
       );
     } catch (err: any) {
       Alert.alert(
@@ -220,6 +353,8 @@ export default function CivicPulseDashboard() {
       setIsSubmitting(false);
     }
   }, [
+    isSubmitting,
+    isPickingImage,
     newTitle,
     newDesc,
     newCategory,
@@ -228,6 +363,7 @@ export default function CivicPulseDashboard() {
     newLng,
     newAddress,
     reporterName,
+    selectedImageUri,
     addReport,
   ]);
 
@@ -292,7 +428,7 @@ export default function CivicPulseDashboard() {
 
           <TouchableOpacity
             activeOpacity={0.85}
-            onPress={() => setIsModalOpen(true)}
+            onPress={handleOpenModal}
             accessible={true}
             accessibilityRole="button"
             accessibilityLabel="Buat Laporan Baru"
@@ -387,6 +523,7 @@ export default function CivicPulseDashboard() {
     setSearchQuery,
     resetFilters,
     selectReport,
+    handleOpenModal,
   ]);
 
   return (
@@ -473,7 +610,7 @@ export default function CivicPulseDashboard() {
         visible={isModalOpen}
         animationType="slide"
         transparent={true}
-        onRequestClose={() => setIsModalOpen(false)}
+        onRequestClose={handleCloseModal}
       >
         <KeyboardAvoidingView
           behavior={Platform.OS === 'ios' ? 'padding' : undefined}
@@ -492,11 +629,15 @@ export default function CivicPulseDashboard() {
               </View>
 
               <TouchableOpacity
-                onPress={() => setIsModalOpen(false)}
+                onPress={handleCloseModal}
+                disabled={isSubmitting || isPickingImage}
                 accessible={true}
                 accessibilityRole="button"
                 accessibilityLabel="Tutup formulir"
-                style={styles.modalCloseButton}
+                style={[
+                  styles.modalCloseButton,
+                  (isSubmitting || isPickingImage) && styles.modalButtonDisabled,
+                ]}
               >
                 <Text style={styles.modalCloseText}>✕</Text>
               </TouchableOpacity>
@@ -505,6 +646,7 @@ export default function CivicPulseDashboard() {
             {/* Modal Body Scroll */}
             <ScrollView
               showsVerticalScrollIndicator={false}
+              keyboardShouldPersistTaps="handled"
               contentContainerStyle={styles.modalScrollContent}
             >
               {/* 1. Judul Laporan */}
@@ -554,6 +696,10 @@ export default function CivicPulseDashboard() {
                         isSelected && styles.formCategoryChipActive,
                       ]}
                       onPress={() => setNewCategory(cat.key)}
+                      accessible={true}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Kategori ${cat.label}`}
+                      accessibilityState={{ selected: isSelected }}
                     >
                       <Text
                         style={[
@@ -596,6 +742,10 @@ export default function CivicPulseDashboard() {
                         },
                       ]}
                       onPress={() => setNewUrgency(urg.key)}
+                      accessible={true}
+                      accessibilityRole="button"
+                      accessibilityLabel={`Tingkat urgensi ${urg.label}`}
+                      accessibilityState={{ selected: isSelected }}
                     >
                       <Text
                         style={[
@@ -661,26 +811,55 @@ export default function CivicPulseDashboard() {
                 value={reporterName}
                 onChangeText={setReporterName}
               />
+
+              {/* 8. Pemilihan & Preview Foto Lapangan */}
+              <ReportPhotoPicker
+                imageUri={selectedImageUri}
+                isPicking={isPickingImage}
+                isDisabled={isSubmitting}
+                errorMessage={photoError}
+                onPickFromGallery={handlePickFromGallery}
+                onTakePhoto={handleTakePhoto}
+                onRemovePhoto={handleRemovePhoto}
+                onDismissError={handleDismissPhotoError}
+              />
             </ScrollView>
 
             {/* Modal Actions */}
             <View style={styles.modalFooter}>
               <TouchableOpacity
-                style={styles.modalCancelButton}
-                onPress={() => setIsModalOpen(false)}
-                disabled={isSubmitting}
+                style={[
+                  styles.modalCancelButton,
+                  (isSubmitting || isPickingImage) && styles.modalButtonDisabled,
+                ]}
+                onPress={handleCloseModal}
+                disabled={isSubmitting || isPickingImage}
+                accessible={true}
+                accessibilityRole="button"
+                accessibilityLabel="Batal membuat laporan"
               >
                 <Text style={styles.modalCancelText}>Batal</Text>
               </TouchableOpacity>
 
               <TouchableOpacity
-                style={styles.modalSubmitButton}
+                style={[
+                  styles.modalSubmitButton,
+                  (isSubmitting || isPickingImage) && styles.modalButtonDisabled,
+                ]}
                 onPress={handleCreateReport}
-                disabled={isSubmitting}
+                disabled={isSubmitting || isPickingImage}
+                accessible={true}
+                accessibilityRole="button"
+                accessibilityLabel="Kirim laporan warga"
               >
-                <Text style={styles.modalSubmitText}>
-                  {isSubmitting ? 'Mengirim...' : 'Kirim Laporan'}
-                </Text>
+                <View style={styles.modalSubmitContent}>
+                  {isSubmitting ? (
+                    <ActivityIndicator size="small" color="#FFFFFF" />
+                  ) : null}
+                  <Text style={styles.modalSubmitText}>
+                    {isSubmitting ? 'Mengirim...' : 'Kirim Laporan'}
+                  </Text>
+                </View>
               </TouchableOpacity>
             </View>
           </View>
@@ -1067,5 +1246,13 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     color: '#FFFFFF',
+  },
+  modalSubmitContent: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 6,
+  },
+  modalButtonDisabled: {
+    opacity: 0.55,
   },
 });
