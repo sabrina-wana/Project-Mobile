@@ -21,7 +21,9 @@ import { StatusBadge } from './StatusBadge';
 export interface ReportCardProps {
   report: Report;
   isSelected?: boolean;
+  distanceMeters?: number | null;
   onPress?: () => void;
+  onLocationPress?: () => void;
   onStatusChange?: (id: string, nextStatus: ReportStatus) => void;
 }
 
@@ -55,10 +57,19 @@ const URGENCY_CONFIG: Record<
   },
 };
 
+const formatDistance = (meters: number): string => {
+  if (meters < 1000) {
+    return `${Math.round(meters)} m`;
+  }
+  return `${(meters / 1000).toFixed(2)} km`;
+};
+
 const ReportCardComponent: React.FC<ReportCardProps> = ({
   report,
   isSelected = false,
+  distanceMeters = null,
   onPress,
+  onLocationPress,
   onStatusChange,
 }) => {
   // Format tanggal ter-memoize untuk efisiensi
@@ -95,6 +106,24 @@ const ReportCardComponent: React.FC<ReportCardProps> = ({
     return 'Buka Ulang ↺';
   }, [report.status]);
 
+  const handleLocationPress = () => {
+    console.log('[ReportCard] onPress "Peta ›":', {
+      id: report.id,
+      title: report.title,
+      location: report.location,
+    });
+    if (onLocationPress) {
+      onLocationPress();
+    } else if (onPress) {
+      onPress();
+    }
+  };
+
+  const formattedDistance =
+    distanceMeters !== null && Number.isFinite(distanceMeters)
+      ? formatDistance(distanceMeters)
+      : null;
+
   return (
     <TouchableOpacity
       activeOpacity={0.8}
@@ -128,20 +157,53 @@ const ReportCardComponent: React.FC<ReportCardProps> = ({
       </Text>
 
       {/* 3. Informasi Lokasi Spasial (Disiapkan untuk LBS Dilla) */}
-      <View style={styles.locationContainer}>
+      <TouchableOpacity
+        activeOpacity={0.75}
+        onPress={handleLocationPress}
+        accessible={true}
+        accessibilityRole="button"
+        accessibilityLabel={`Fokus peta ke lokasi ${report.location.address || report.title}`}
+        style={[
+          styles.locationContainer,
+          isSelected && styles.locationContainerSelected,
+        ]}
+      >
         <Text style={styles.locationIcon}>📍</Text>
         <View style={styles.locationTextWrapper}>
-          <Text style={styles.locationAddress} numberOfLines={1}>
-            {report.location.address || 'Koordinat Lapangan Warga'}
-          </Text>
+          <View style={styles.locationAddressRow}>
+            <Text style={styles.locationAddress} numberOfLines={1}>
+              {report.location.address || 'Koordinat Lapangan Warga'}
+            </Text>
+            <TouchableOpacity
+              activeOpacity={0.7}
+              onPress={handleLocationPress}
+              hitSlop={{ top: 8, bottom: 8, left: 8, right: 8 }}
+              style={styles.mapFocusButton}
+              accessible={true}
+              accessibilityRole="button"
+              accessibilityLabel={`Buka peta untuk ${report.title}`}
+            >
+              <Text style={styles.mapFocusHint}>Peta ›</Text>
+            </TouchableOpacity>
+          </View>
           <View style={styles.coordsRow}>
             <Text style={styles.coordsLabel}>GIS:</Text>
             <Text style={styles.locationCoords}>
               {report.location.latitude.toFixed(4)}, {report.location.longitude.toFixed(4)}
             </Text>
+            {formattedDistance && (
+              <Text
+                style={[
+                  styles.distanceBadgeText,
+                  isSelected && styles.distanceBadgeTextSelected,
+                ]}
+              >
+                • {formattedDistance} dari Anda
+              </Text>
+            )}
           </View>
         </View>
-      </View>
+      </TouchableOpacity>
 
       {/* 4. Metadata Pelapor & Dukungan Warga (Upvotes) */}
       <View style={styles.metaRow}>
@@ -249,8 +311,12 @@ const styles = StyleSheet.create({
     padding: 9,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#F1F5F9',
+    borderColor: '#E2E8F0',
     marginBottom: 10,
+  },
+  locationContainerSelected: {
+    backgroundColor: '#E0F2FE',
+    borderColor: '#7DD3FC',
   },
   locationIcon: {
     fontSize: 14,
@@ -260,14 +326,35 @@ const styles = StyleSheet.create({
   locationTextWrapper: {
     flex: 1,
   },
+  locationAddressRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    gap: 8,
+  },
   locationAddress: {
+    flex: 1,
     fontSize: 12,
     fontWeight: '600',
     color: '#1E293B',
   },
+  mapFocusButton: {
+    backgroundColor: '#E0F2FE',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#BAE6FD',
+  },
+  mapFocusHint: {
+    fontSize: 11,
+    fontWeight: '700',
+    color: '#0284C7',
+  },
   coordsRow: {
     flexDirection: 'row',
     alignItems: 'center',
+    flexWrap: 'wrap',
     marginTop: 3,
   },
   coordsLabel: {
@@ -281,6 +368,16 @@ const styles = StyleSheet.create({
     color: '#0284C7',
     fontFamily: 'monospace',
     fontWeight: '600',
+  },
+  distanceBadgeText: {
+    fontSize: 10,
+    color: '#475569',
+    fontWeight: '600',
+    marginLeft: 6,
+  },
+  distanceBadgeTextSelected: {
+    color: '#0369A1',
+    fontWeight: '800',
   },
   metaRow: {
     flexDirection: 'row',

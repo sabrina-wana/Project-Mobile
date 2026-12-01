@@ -6,6 +6,7 @@
     "orientation": "portrait",
     "scheme": "civicpulse",
     "userInterfaceStyle": "automatic",
+    "newArchEnabled": true,
     "android": {
       "adaptiveIcon": {
         "backgroundColor": "#0284C7"
