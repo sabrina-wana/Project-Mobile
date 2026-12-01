@@ -5,3 +5,4 @@
 
 export * from './useReports';
 export * from './useLocationTracking';
+export * from './useReportPhoto';
