@@ -82,9 +82,60 @@ const LEAFLET_HTML = `<!DOCTYPE html>
         height: 100%;
         margin: 0;
         padding: 0;
-        background: #e2e8f0;
+        background-color: #e2e8f0;
+        background-image:
+          linear-gradient(to right, rgba(148, 163, 184, 0.28) 1px, transparent 1px),
+          linear-gradient(to bottom, rgba(148, 163, 184, 0.28) 1px, transparent 1px);
+        background-size: 28px 28px;
         overflow: hidden;
         touch-action: none;
+        position: relative;
+        font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;
+      }
+      .leaflet-container {
+        background-color: #e2e8f0 !important;
+        background-image:
+          linear-gradient(to right, rgba(148, 163, 184, 0.28) 1px, transparent 1px),
+          linear-gradient(to bottom, rgba(148, 163, 184, 0.28) 1px, transparent 1px) !important;
+        background-size: 28px 28px !important;
+      }
+      .tile-offline-badge {
+        position: absolute;
+        bottom: 8px;
+        left: 8px;
+        z-index: 1200;
+        background: rgba(15, 23, 42, 0.78);
+        color: #f8fafc;
+        font-size: 10px;
+        font-weight: 600;
+        padding: 4px 8px;
+        border-radius: 999px;
+        display: none;
+        pointer-events: none;
+      }
+      .fallback-canvas {
+        position: relative;
+        width: 100%;
+        height: 100%;
+      }
+      .fallback-marker-btn {
+        position: absolute;
+        transform: translate(-50%, -50%);
+        background: transparent;
+        border: 0;
+        padding: 0;
+        cursor: pointer;
+      }
+      .fallback-user-dot {
+        position: absolute;
+        width: 14px;
+        height: 14px;
+        border-radius: 50%;
+        background: #2563eb;
+        border: 2.5px solid #ffffff;
+        box-shadow: 0 0 0 6px rgba(59, 130, 246, 0.22);
+        transform: translate(-50%, -50%);
+        pointer-events: none;
       }
       .emoji-marker {
         width: 34px;
@@ -107,9 +158,160 @@ const LEAFLET_HTML = `<!DOCTYPE html>
   </head>
   <body>
     <div id="map"></div>
+    <div id="tile-offline-badge" class="tile-offline-badge">Peta grid offline • Marker tetap aktif</div>
     <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
     <script>
       (function () {
+        var currentState = {
+          reports: [],
+          userLocation: null,
+          selectedId: null
+        };
+        var offlineBadge = document.getElementById('tile-offline-badge');
+
+        function showOfflineGridBadge() {
+          if (offlineBadge) {
+            offlineBadge.style.display = 'block';
+          }
+        }
+
+        // Fallback murni DOM di atas latar grid jika script Leaflet CDN tidak dapat dimuat saat offline dingin
+        if (typeof window.L === 'undefined') {
+          var mapContainer = document.getElementById('map');
+          var fallbackLayer = document.createElement('div');
+          fallbackLayer.className = 'fallback-canvas';
+          mapContainer.appendChild(fallbackLayer);
+          showOfflineGridBadge();
+
+          function projectPoint(lat, lng, bounds) {
+            var latSpan = Math.max(bounds.maxLat - bounds.minLat, 0.02);
+            var lngSpan = Math.max(bounds.maxLng - bounds.minLng, 0.02);
+            var xPct = 14 + ((lng - bounds.minLng) / lngSpan) * 72;
+            var yPct = 84 - ((lat - bounds.minLat) / latSpan) * 68;
+            return {
+              x: Math.max(8, Math.min(92, xPct)),
+              y: Math.max(12, Math.min(88, yPct))
+            };
+          }
+
+          function computeBounds(reports, userLocation) {
+            var lats = [];
+            var lngs = [];
+            reports.forEach(function (r) {
+              if (typeof r.lat === 'number' && typeof r.lng === 'number') {
+                lats.push(r.lat);
+                lngs.push(r.lng);
+              }
+            });
+            if (
+              userLocation &&
+              typeof userLocation.latitude === 'number' &&
+              typeof userLocation.longitude === 'number'
+            ) {
+              lats.push(userLocation.latitude);
+              lngs.push(userLocation.longitude);
+            }
+            if (lats.length === 0) {
+              return { minLat: -8.0, maxLat: -7.9, minLng: 112.58, maxLng: 112.68 };
+            }
+            return {
+              minLat: Math.min.apply(null, lats),
+              maxLat: Math.max.apply(null, lats),
+              minLng: Math.min.apply(null, lngs),
+              maxLng: Math.max.apply(null, lngs)
+            };
+          }
+
+          function renderFallbackCanvas() {
+            fallbackLayer.innerHTML = '';
+            var bounds = computeBounds(currentState.reports, currentState.userLocation);
+
+            if (
+              currentState.userLocation &&
+              typeof currentState.userLocation.latitude === 'number' &&
+              typeof currentState.userLocation.longitude === 'number'
+            ) {
+              var userPos = projectPoint(
+                currentState.userLocation.latitude,
+                currentState.userLocation.longitude,
+                bounds
+              );
+              var userDot = document.createElement('div');
+              userDot.className = 'fallback-user-dot';
+              userDot.style.left = userPos.x + '%';
+              userDot.style.top = userPos.y + '%';
+              fallbackLayer.appendChild(userDot);
+            }
+
+            currentState.reports.forEach(function (item) {
+              if (typeof item.lat !== 'number' || typeof item.lng !== 'number') {
+                return;
+              }
+              var pos = projectPoint(item.lat, item.lng, bounds);
+              var isSelected = currentState.selectedId && item.id === currentState.selectedId;
+              var btn = document.createElement('button');
+              btn.type = 'button';
+              btn.className = 'fallback-marker-btn';
+              btn.style.left = pos.x + '%';
+              btn.style.top = pos.y + '%';
+              btn.style.zIndex = isSelected ? '1000' : '10';
+              btn.innerHTML =
+                '<div class="emoji-marker ' +
+                (isSelected ? 'selected' : '') +
+                '" style="background-color:' +
+                (item.color || '#64748B') +
+                ';">' +
+                (item.emoji || '📍') +
+                '</div>';
+              btn.addEventListener('click', function () {
+                if (window.ReactNativeWebView) {
+                  window.ReactNativeWebView.postMessage(
+                    JSON.stringify({ type: 'SELECT_REPORT', id: item.id })
+                  );
+                }
+              });
+              fallbackLayer.appendChild(btn);
+            });
+          }
+
+          function applyFallbackData(payload) {
+            if (!payload) return;
+            currentState.reports = Array.isArray(payload.reports) ? payload.reports : [];
+            currentState.userLocation = payload.userLocation || null;
+            currentState.selectedId = payload.selectedId || null;
+            renderFallbackCanvas();
+          }
+
+          function handleFallbackMessage(rawData) {
+            try {
+              var msg = typeof rawData === 'string' ? JSON.parse(rawData) : rawData;
+              if (!msg || !msg.type) return;
+              if (msg.type === 'SYNC_DATA') {
+                applyFallbackData(msg.payload);
+              } else if (msg.type === 'FLY_TO' && msg.payload && msg.payload.id) {
+                currentState.selectedId = msg.payload.id;
+                renderFallbackCanvas();
+              }
+            } catch (e) {}
+          }
+
+          window.__APPLY_RN_MAP_DATA__ = applyFallbackData;
+          window.__HANDLE_RN_MESSAGE__ = handleFallbackMessage;
+          window.addEventListener('message', function (event) {
+            handleFallbackMessage(event.data);
+          });
+          document.addEventListener('message', function (event) {
+            handleFallbackMessage(event.data);
+          });
+          if (window.__INITIAL_MAP_DATA__) {
+            applyFallbackData(window.__INITIAL_MAP_DATA__);
+          }
+          if (window.ReactNativeWebView) {
+            window.ReactNativeWebView.postMessage(JSON.stringify({ type: 'MAP_READY' }));
+          }
+          return;
+        }
+
         var map = L.map('map', {
           zoomControl: true,
           attributionControl: true,
@@ -119,18 +321,22 @@ const LEAFLET_HTML = `<!DOCTYPE html>
           doubleClickZoom: true
         }).setView([-7.96, 112.63], 13);
 
-        L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
+        var tileLayer = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
           maxZoom: 19,
           attribution: '&copy; OpenStreetMap contributors'
         }).addTo(map);
 
+        tileLayer.on('tileerror', function () {
+          showOfflineGridBadge();
+        });
+        tileLayer.on('tileload', function () {
+          if (offlineBadge) {
+            offlineBadge.style.display = 'none';
+          }
+        });
+
         var markersLayer = L.layerGroup().addTo(map);
         var userLayer = L.layerGroup().addTo(map);
-        var currentState = {
-          reports: [],
-          userLocation: null,
-          selectedId: null
-        };
         var hasFittedInitial = false;
 
         function renderMarkers(reports, selectedId) {

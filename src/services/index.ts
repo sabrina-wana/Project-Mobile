@@ -4,5 +4,7 @@
  */
 
 export * from './mockData';
+export * from './realtimeService';
 export * from './reportService';
+export * from './searchPipeline';
 export * from './secureStorage';

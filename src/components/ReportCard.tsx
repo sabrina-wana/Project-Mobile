@@ -7,13 +7,15 @@
  * Dioptimasi dengan React.memo untuk meminimalkan re-render FlatList.
  */
 
-import React, { useMemo } from 'react';
+import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
+  Image,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import { isFileAvailable } from '../services/fileVault';
 import { Report, ReportStatus, ReportUrgency } from '../types/report';
 import { CategoryBadge } from './CategoryBadge';
 import { StatusBadge } from './StatusBadge';
@@ -88,8 +90,47 @@ const ReportCardComponent: React.FC<ReportCardProps> = ({
   }, [report.createdAt]);
 
   const urgency = URGENCY_CONFIG[report.urgency || 'medium'] || URGENCY_CONFIG.medium;
+  const [photoVisible, setPhotoVisible] = useState<boolean>(
+    Boolean(report.imageUrl)
+  );
 
-  const handleNextStatus = () => {
+  useEffect(() => {
+    let isMounted = true;
+    const uri = report.imageUrl;
+
+    if (!uri) {
+      setPhotoVisible(false);
+      return () => {
+        isMounted = false;
+      };
+    }
+
+    if (uri.startsWith('file://')) {
+      isFileAvailable(uri)
+        .then((exists) => {
+          if (isMounted) {
+            setPhotoVisible(exists);
+          }
+        })
+        .catch(() => {
+          if (isMounted) {
+            setPhotoVisible(false);
+          }
+        });
+    } else {
+      setPhotoVisible(true);
+    }
+
+    return () => {
+      isMounted = false;
+    };
+  }, [report.imageUrl]);
+
+  const handlePhotoError = useCallback(() => {
+    setPhotoVisible(false);
+  }, []);
+
+  const handleNextStatus = useCallback(() => {
     if (!onStatusChange) return;
     if (report.status === 'pending') {
       onStatusChange(report.id, 'in_progress');
@@ -98,7 +139,7 @@ const ReportCardComponent: React.FC<ReportCardProps> = ({
     } else if (report.status === 'resolved') {
       onStatusChange(report.id, 'pending');
     }
-  };
+  }, [onStatusChange, report.id, report.status]);
 
   const nextStatusLabel = useMemo(() => {
     if (report.status === 'pending') return 'Proses ➜';
@@ -155,6 +196,20 @@ const ReportCardComponent: React.FC<ReportCardProps> = ({
       <Text style={styles.description} numberOfLines={3}>
         {report.description}
       </Text>
+
+      {/* Foto Bukti Laporan (Sandbox Lokal Tetap Tampil Saat Offline) */}
+      {photoVisible && report.imageUrl ? (
+        <View style={styles.photoWrapper}>
+          <Image
+            source={{ uri: report.imageUrl }}
+            resizeMode="cover"
+            onError={handlePhotoError}
+            style={styles.photoPreview}
+            accessible={true}
+            accessibilityLabel={`Foto bukti laporan ${report.title}`}
+          />
+        </View>
+      ) : null}
 
       {/* 3. Informasi Lokasi Spasial (Disiapkan untuk LBS Dilla) */}
       <TouchableOpacity
@@ -303,6 +358,18 @@ const styles = StyleSheet.create({
     color: '#475569',
     lineHeight: 18,
     marginBottom: 10,
+  },
+  photoWrapper: {
+    width: '100%',
+    height: 156,
+    borderRadius: 10,
+    overflow: 'hidden',
+    backgroundColor: '#E2E8F0',
+    marginBottom: 10,
+  },
+  photoPreview: {
+    width: '100%',
+    height: '100%',
   },
   locationContainer: {
     flexDirection: 'row',

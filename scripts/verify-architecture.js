@@ -9,6 +9,7 @@
  * 3. Immutability & pencegahan direct state mutation.
  * 4. Kesiapan integrasi spasial LBS (Dilla) & UI (Naila).
  * 5. Keamanan penyimpanan terenkripsi (SecureStore) & offline-first persistence (AsyncStorage).
+ * 7. Alur data reaktif (RxJS), real-time stream ter-buffer, dan offline fallback (NetInfo).
  */
 
 const fs = require('fs');
@@ -16,8 +17,8 @@ const path = require('path');
 
 console.log('================================================================');
 console.log('CIVIC PULSE — ARCHITECTURE & STATE FLOW VERIFICATION');
-console.log('Role: Sabrina (Lead System Architect & Security Engineer)');
-console.log('Milestone: Pertemuan 10 — Milestone 2 (SecureStore & Offline-First)');
+console.log('Role: Sabrina / Lead Engineer');
+console.log('Milestone: Pertemuan 11 — Milestone 3 (RxJS, Real-time & Offline)');
 console.log('================================================================\n');
 
 let passedTests = 0;
@@ -267,6 +268,104 @@ assert(
     rootLayoutCode.includes('useEffect') &&
     rootLayoutCode.includes('return () =>'),
   '_layout.tsx memanggil hydrate() dalam useEffect dengan cleanup dan menahan render sebelum isHydrated'
+);
+
+console.log('\n--- Test 7: Reactive Pipeline, Real-time Stream & Offline Fallback (Milestone 3) ---');
+const searchPipelineCode = fs.readFileSync(
+  path.join(srcDir, 'services/searchPipeline.ts'),
+  'utf-8'
+);
+assert(
+  searchPipelineCode.includes('Subject') &&
+    searchPipelineCode.includes('debounceTime(300)') &&
+    searchPipelineCode.includes('distinctUntilChanged()') &&
+    searchPipelineCode.includes('switchMap('),
+  'searchPipeline.ts memakai Subject, debounceTime(300), distinctUntilChanged, dan switchMap'
+);
+
+const subscribeFiles = allSrcFiles.filter((filePath) => {
+  const code = stripComments(fs.readFileSync(filePath, 'utf-8'));
+  return /\.subscribe\s*\(/.test(code);
+});
+
+const allSubscribesCleanedUp =
+  subscribeFiles.length > 0 &&
+  subscribeFiles.every((filePath) => {
+    const code = stripComments(fs.readFileSync(filePath, 'utf-8'));
+    const subscribeCount = (code.match(/\.subscribe\s*\(/g) || []).length;
+    const rxjsUnsubscribeCount = (code.match(/\.unsubscribe\s*\(/g) || []).length;
+    const callbackUnsubscribeCount = (
+      code.match(/\bunsubscribe[A-Za-z0-9_]*\s*\(\s*\)/g) || []
+    ).length;
+    return rxjsUnsubscribeCount + callbackUnsubscribeCount >= subscribeCount;
+  });
+
+assert(
+  allSubscribesCleanedUp,
+  'Setiap pemanggilan .subscribe() di src/ memiliki pasangan .unsubscribe() untuk cleanup'
+);
+
+const realtimeServiceCode = fs.readFileSync(
+  path.join(srcDir, 'services/realtimeService.ts'),
+  'utf-8'
+);
+assert(
+  realtimeServiceCode.includes('subscribe(') &&
+    realtimeServiceCode.includes('return () =>') &&
+    realtimeServiceCode.includes('subscription.unsubscribe()'),
+  'realtimeService.ts mengembalikan fungsi unsubscribe () => void yang memanggil subscription.unsubscribe()'
+);
+
+const gitignoreCode = fs.readFileSync(
+  path.join(__dirname, '../.gitignore'),
+  'utf-8'
+);
+const hasEnvInGitignore = gitignoreCode
+  .split(/\r?\n/)
+  .some((line) => line.trim() === '.env');
+
+const hardcodedCredentialPattern =
+  /(api_key|apikey|secret_key|bearer\s+[a-z0-9._-]{10,}|sk_live_|ghp_[a-z0-9]+)/i;
+const hasHardcodedCredential = allSrcFiles.some((filePath) => {
+  const code = stripComments(fs.readFileSync(filePath, 'utf-8'));
+  return hardcodedCredentialPattern.test(code);
+});
+
+assert(
+  hasEnvInGitignore && !hasHardcodedCredential,
+  'Tidak ada kredensial hardcoded di src/ dan .env terdaftar di .gitignore'
+);
+
+const realtimeSyncCode = fs.readFileSync(
+  path.join(srcDir, 'hooks/useRealtimeSync.ts'),
+  'utf-8'
+);
+assert(
+  realtimeSyncCode.includes('bufferTime(') &&
+    realtimeSyncCode.includes('unsubscribeStream()') &&
+    realtimeSyncCode.includes('batchSubscription.unsubscribe()'),
+  'useRealtimeSync.ts menggabungkan event dengan bufferTime dan membersihkan subscription saat unmount/offline'
+);
+
+const networkHookCode = fs.readFileSync(
+  path.join(srcDir, 'hooks/useNetworkStatus.ts'),
+  'utf-8'
+);
+assert(
+  networkHookCode.includes('@react-native-community/netinfo') &&
+    networkHookCode.includes('unsubscribe()'),
+  'useNetworkStatus.ts berbasis NetInfo dengan cleanup listener'
+);
+
+const webViewMapCode = fs.readFileSync(
+  path.join(srcDir, 'components/WebViewMap.tsx'),
+  'utf-8'
+);
+assert(
+  webViewMapCode.includes('tileerror') &&
+    webViewMapCode.includes('fallback-canvas') &&
+    webViewMapCode.includes('linear-gradient'),
+  'WebViewMap.tsx menjaga marker tetap tampil di atas latar grid saat tile offline/gagal dimuat'
 );
 
 console.log('\n================================================================');

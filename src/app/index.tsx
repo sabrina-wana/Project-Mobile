@@ -4,6 +4,7 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
+  Image,
   KeyboardAvoidingView,
   ListRenderItem,
   Modal,
@@ -21,10 +22,18 @@ import {
   FilterBar,
   InteractiveMap,
   InteractiveMapHandle,
+  OfflineBanner,
   ReportCard,
   StatsOverview,
+  WatermarkedPhoto,
 } from '../components';
-import { useLocationTracking } from '../hooks';
+import {
+  useLocationTracking,
+  useNetworkStatus,
+  useRealtimeSync,
+  useReportPhoto,
+  useReportSearch,
+} from '../hooks';
 import { useReports } from '../hooks/useReports';
 import { calculateHaversineDistance } from '../utils/haversine';
 import {
@@ -71,6 +80,17 @@ export default function CivicPulseDashboard() {
     permissionStatus,
   } = useLocationTracking();
 
+  const { isOffline } = useNetworkStatus();
+  useRealtimeSync(!isOffline);
+  const { searchInput, onSearchChange, clearSearch } = useReportSearch();
+  const {
+    takePhoto,
+    loading: isPhotoCapturing,
+    error: photoError,
+    watermarkProps,
+    clearError: clearPhotoError,
+  } = useReportPhoto();
+
   // Local state untuk Modal Tambah Laporan Warga
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [newTitle, setNewTitle] = useState('');
@@ -83,6 +103,7 @@ export default function CivicPulseDashboard() {
   const [newLat, setNewLat] = useState('-7.9600');
   const [newLng, setNewLng] = useState('112.6300');
   const [reporterName, setReporterName] = useState('');
+  const [newImageUrl, setNewImageUrl] = useState<string | undefined>(undefined);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Status apakah filter saat ini sedang aktif
@@ -118,15 +139,40 @@ export default function CivicPulseDashboard() {
     async (id: string, nextStatus: ReportStatus) => {
       try {
         await updateStatus(id, nextStatus);
-      } catch (err: any) {
+      } catch (err: unknown) {
         Alert.alert(
           'Gagal Memperbarui Status',
-          err?.message || 'Terjadi kesalahan sistem.'
+          err instanceof Error ? err.message : 'Terjadi kesalahan sistem.'
         );
       }
     },
     [updateStatus]
   );
+
+  // Handler: Refresh laporan (dijeda saat offline agar tidak memunculkan error)
+  const handleRefresh = useCallback(async () => {
+    if (isOffline) {
+      return;
+    }
+    await refresh();
+  }, [isOffline, refresh]);
+
+  // Handler: Reset seluruh filter termasuk kueri RxJS search pipeline
+  const handleResetFilters = useCallback(() => {
+    resetFilters();
+    clearSearch();
+  }, [resetFilters, clearSearch]);
+
+  // Handler: Ambil foto bukti ber-watermark ke sandbox lokal
+  const handleAttachPhoto = useCallback(async () => {
+    clearPhotoError();
+    const captured = await takePhoto();
+    if (captured?.uri) {
+      setNewImageUrl(captured.uri);
+      setNewLat(captured.latitude.toFixed(6));
+      setNewLng(captured.longitude.toFixed(6));
+    }
+  }, [clearPhotoError, takePhoto]);
 
   // Handler: Memilih laporan
   const handleSelectReport = useCallback(
@@ -198,6 +244,7 @@ export default function CivicPulseDashboard() {
           name: reporterName.trim() || 'Warga Peduli',
           isAnonymous: !reporterName.trim(),
         },
+        imageUrl: newImageUrl,
       });
 
       // Reset form input
@@ -205,16 +252,17 @@ export default function CivicPulseDashboard() {
       setNewDesc('');
       setNewAddress('');
       setReporterName('');
+      setNewImageUrl(undefined);
       setIsModalOpen(false);
 
       Alert.alert(
         'Berhasil',
         'Laporan warga berhasil dicatat dan dipublikasikan!'
       );
-    } catch (err: any) {
+    } catch (err: unknown) {
       Alert.alert(
         'Gagal Menyimpan',
-        err?.message || 'Gagal mengirimkan laporan warga.'
+        err instanceof Error ? err.message : 'Gagal mengirimkan laporan warga.'
       );
     } finally {
       setIsSubmitting(false);
@@ -228,6 +276,7 @@ export default function CivicPulseDashboard() {
     newLng,
     newAddress,
     reporterName,
+    newImageUrl,
     addReport,
   ]);
 
@@ -331,16 +380,16 @@ export default function CivicPulseDashboard() {
           />
         </View>
 
-        {/* 4. Bilah Pencarian & Chip Filter Kategori */}
+        {/* 4. Bilah Pencarian (RxJS) & Chip Filter Kategori */}
         <FilterBar
-          searchQuery={filter.searchQuery || ''}
-          onSearchChange={setSearchQuery}
+          searchQuery={searchInput}
+          onSearchChange={onSearchChange}
           activeCategory={filter.category || 'all'}
           onSelectCategory={setCategoryFilter}
           categoryCounts={categoryCounts}
           activeStatus={filter.status || 'all'}
           onSelectStatus={setStatusFilter}
-          onResetFilters={resetFilters}
+          onResetFilters={handleResetFilters}
           isFilterActive={isFilterActive}
         />
 
@@ -371,7 +420,8 @@ export default function CivicPulseDashboard() {
     stats,
     filter.status,
     filter.category,
-    filter.searchQuery,
+    searchInput,
+    onSearchChange,
     filteredReports,
     selectedReport,
     userLocation,
@@ -384,13 +434,58 @@ export default function CivicPulseDashboard() {
     isFilterActive,
     setStatusFilter,
     setCategoryFilter,
-    setSearchQuery,
-    resetFilters,
+    handleResetFilters,
     selectReport,
   ]);
 
+  const listContentStyle = useMemo(
+    () => [styles.listContent, isTablet && styles.listContentTablet],
+    [isTablet]
+  );
+
+  const emptyListComponent = useMemo(
+    () => (
+      <View style={styles.emptyContainer}>
+        <Text style={styles.emptyIcon}>🔍</Text>
+        <Text style={styles.emptyTitle}>Laporan Tidak Ditemukan</Text>
+        <Text style={styles.emptySubtitle}>
+          Tidak ada laporan yang sesuai dengan kriteria filter atau pencarian Anda.
+        </Text>
+
+        {isFilterActive && (
+          <TouchableOpacity
+            style={styles.emptyResetButton}
+            onPress={handleResetFilters}
+            accessible={true}
+            accessibilityRole="button"
+            accessibilityLabel="Reset seluruh filter"
+          >
+            <Text style={styles.emptyResetText}>Reset Seluruh Filter</Text>
+          </TouchableOpacity>
+        )}
+      </View>
+    ),
+    [isFilterActive, handleResetFilters]
+  );
+
   return (
     <SafeAreaView edges={['left', 'right', 'bottom']} style={styles.safeArea}>
+      <OfflineBanner isOffline={isOffline} />
+      {watermarkProps ? (
+        <WatermarkedPhoto
+          ref={watermarkProps.ref as React.RefObject<View>}
+          uri={watermarkProps.uri}
+          latitude={watermarkProps.latitude}
+          longitude={watermarkProps.longitude}
+          timestamp={watermarkProps.timestamp}
+          offscreen={watermarkProps.offscreen}
+          style={watermarkProps.style}
+          imageStyle={watermarkProps.imageStyle}
+          onImageLoad={watermarkProps.onImageLoad}
+          onImageError={watermarkProps.onImageError}
+        />
+      ) : null}
+
       {/* State: Loading Data Awal */}
       {isLoading && reports.length === 0 ? (
         <View style={styles.centerContainer}>
@@ -402,7 +497,7 @@ export default function CivicPulseDashboard() {
             Menghubungkan ke Service Layer dan Single Source of Truth
           </Text>
         </View>
-      ) : error ? (
+      ) : error && reports.length === 0 ? (
         <View style={styles.centerContainer}>
           <Text style={styles.errorIcon}>⚠️</Text>
           <Text style={styles.errorTitle}>Terjadi Kesalahan</Text>
@@ -410,7 +505,7 @@ export default function CivicPulseDashboard() {
 
           <TouchableOpacity
             style={styles.retryButton}
-            onPress={refresh}
+            onPress={handleRefresh}
             accessible={true}
             accessibilityRole="button"
             accessibilityLabel="Muat ulang laporan"
@@ -427,44 +522,17 @@ export default function CivicPulseDashboard() {
           ListHeaderComponent={renderListHeader}
           scrollEnabled={scrollEnabled}
           nestedScrollEnabled={true}
-          contentContainerStyle={[
-            styles.listContent,
-            isTablet && styles.listContentTablet,
-          ]}
+          contentContainerStyle={listContentStyle}
           showsVerticalScrollIndicator={false}
           keyboardShouldPersistTaps="handled"
           refreshing={isLoading}
-          onRefresh={refresh}
+          onRefresh={handleRefresh}
           // Optimasi performa FlatList
           initialNumToRender={6}
           maxToRenderPerBatch={10}
           windowSize={7}
           removeClippedSubviews={Platform.OS === 'android'}
-          ListEmptyComponent={
-            <View style={styles.emptyContainer}>
-              <Text style={styles.emptyIcon}>🔍</Text>
-              <Text style={styles.emptyTitle}>
-                Laporan Tidak Ditemukan
-              </Text>
-              <Text style={styles.emptySubtitle}>
-                Tidak ada laporan yang sesuai dengan kriteria filter atau pencarian Anda.
-              </Text>
-
-              {isFilterActive && (
-                <TouchableOpacity
-                  style={styles.emptyResetButton}
-                  onPress={resetFilters}
-                  accessible={true}
-                  accessibilityRole="button"
-                  accessibilityLabel="Reset seluruh filter"
-                >
-                  <Text style={styles.emptyResetText}>
-                    Reset Seluruh Filter
-                  </Text>
-                </TouchableOpacity>
-              )}
-            </View>
-          }
+          ListEmptyComponent={emptyListComponent}
         />
       )}
 
@@ -650,7 +718,44 @@ export default function CivicPulseDashboard() {
                 </View>
               </View>
 
-              {/* 7. Nama Pelapor */}
+              {/* 7. Foto Bukti Laporan (Sandbox Lokal) */}
+              <Text style={styles.formLabel}>
+                Foto Bukti Lapangan (Opsional)
+              </Text>
+              <View style={styles.photoActionRow}>
+                <TouchableOpacity
+                  style={styles.photoCaptureButton}
+                  onPress={handleAttachPhoto}
+                  disabled={isPhotoCapturing || isSubmitting}
+                  accessible={true}
+                  accessibilityRole="button"
+                  accessibilityLabel="Ambil foto bukti laporan"
+                >
+                  <Text style={styles.photoCaptureText}>
+                    {isPhotoCapturing ? 'Menyiapkan Foto...' : '📷 Ambil Foto Ber-Watermark'}
+                  </Text>
+                </TouchableOpacity>
+                {newImageUrl ? (
+                  <TouchableOpacity
+                    style={styles.photoClearButton}
+                    onPress={() => setNewImageUrl(undefined)}
+                  >
+                    <Text style={styles.photoClearText}>Hapus</Text>
+                  </TouchableOpacity>
+                ) : null}
+              </View>
+              {photoError ? (
+                <Text style={styles.photoErrorText}>{photoError}</Text>
+              ) : null}
+              {newImageUrl ? (
+                <Image
+                  source={{ uri: newImageUrl }}
+                  style={styles.modalPhotoPreview}
+                  resizeMode="cover"
+                />
+              ) : null}
+
+              {/* 8. Nama Pelapor */}
               <Text style={styles.formLabel}>
                 Nama Pelapor (Kosongkan jika Anonim)
               </Text>
@@ -1067,5 +1172,49 @@ const styles = StyleSheet.create({
     fontSize: 13,
     fontWeight: '700',
     color: '#FFFFFF',
+  },
+  photoActionRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+    marginBottom: 8,
+  },
+  photoCaptureButton: {
+    flex: 1,
+    backgroundColor: '#E0F2FE',
+    borderWidth: 1,
+    borderColor: '#BAE6FD',
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+    alignItems: 'center',
+  },
+  photoCaptureText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#0369A1',
+  },
+  photoClearButton: {
+    backgroundColor: '#FEE2E2',
+    borderRadius: 10,
+    paddingVertical: 10,
+    paddingHorizontal: 12,
+  },
+  photoClearText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#B91C1C',
+  },
+  photoErrorText: {
+    fontSize: 11,
+    color: '#B45309',
+    marginBottom: 6,
+  },
+  modalPhotoPreview: {
+    width: '100%',
+    height: 140,
+    borderRadius: 10,
+    backgroundColor: '#E2E8F0',
+    marginBottom: 8,
   },
 });

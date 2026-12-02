@@ -15,3 +15,4 @@ export * from './CustomMapMarker';
 export * from './WebViewMap';
 export * from './InteractiveMap';
 export * from './WatermarkedPhoto';
+export * from './OfflineBanner';

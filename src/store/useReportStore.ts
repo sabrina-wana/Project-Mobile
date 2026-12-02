@@ -16,6 +16,7 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { create } from 'zustand';
 import { createJSONStorage, persist, StateStorage } from 'zustand/middleware';
+import { RealtimeReportEvent } from '../services/realtimeService';
 import { reportService } from '../services/reportService';
 import {
   CreateReportDTO,
@@ -46,6 +47,8 @@ export interface ReportActions {
   addReport: (payload: CreateReportDTO) => Promise<Report>;
   updateReportStatus: (id: string, status: ReportStatus) => Promise<void>;
   deleteReport: (id: string) => Promise<void>;
+  applyRealtimeEvent: (event: RealtimeReportEvent) => void;
+  applyRealtimeEvents: (events: RealtimeReportEvent[]) => void;
 
   // Selection & Navigation Actions (Integrasi dengan Map Dilla & Detail Screen Naila)
   selectReport: (id: string | null) => void;
@@ -247,6 +250,71 @@ export const useReportStore = create<ReportStore>()(
             isLoading: false,
           });
         }
+      },
+
+      /**
+       * Menerapkan satu event real-time secara idempoten melalui batch processor
+       */
+      applyRealtimeEvent: (event: RealtimeReportEvent) => {
+        get().applyRealtimeEvents([event]);
+      },
+
+      /**
+       * Menggabungkan batch event real-time secara idempoten dan immutable
+       * dalam satu kali set() untuk mencegah render ulang berlebih pada FlatList.
+       */
+      applyRealtimeEvents: (events: RealtimeReportEvent[]) => {
+        if (!events || events.length === 0) return;
+
+        set((state) => {
+          let nextReports = [...state.reports];
+          const existingIds = new Set(nextReports.map((item) => item.id));
+          let hasChanged = false;
+
+          for (const event of events) {
+            if (event.type === 'REPORT_CREATED') {
+              if (!existingIds.has(event.report.id)) {
+                existingIds.add(event.report.id);
+                nextReports = [
+                  {
+                    ...event.report,
+                    location: { ...event.report.location },
+                    reporter: event.report.reporter
+                      ? { ...event.report.reporter }
+                      : undefined,
+                  },
+                  ...nextReports,
+                ];
+                hasChanged = true;
+              }
+            } else if (event.type === 'REPORT_STATUS_UPDATED') {
+              const targetIndex = nextReports.findIndex(
+                (item) => item.id === event.reportId
+              );
+              if (targetIndex !== -1) {
+                const current = nextReports[targetIndex];
+                if (current.status !== event.status) {
+                  nextReports = nextReports.map((item, idx) =>
+                    idx === targetIndex
+                      ? {
+                          ...item,
+                          status: event.status,
+                          updatedAt: event.updatedAt,
+                        }
+                      : item
+                  );
+                  hasChanged = true;
+                }
+              }
+            }
+          }
+
+          if (!hasChanged) {
+            return state;
+          }
+
+          return { reports: nextReports };
+        });
       },
 
       /**
