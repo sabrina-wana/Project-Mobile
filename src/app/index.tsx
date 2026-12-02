@@ -1,4 +1,3 @@
-
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import * as ImagePicker from 'expo-image-picker';
 import {
@@ -26,8 +25,9 @@ import {
   ReportCard,
   ReportPhotoPicker,
   StatsOverview,
+  WatermarkedPhoto,
 } from '../components';
-import { useLocationTracking } from '../hooks';
+import { useLocationTracking, useReportPhoto } from '../hooks';
 import { useReports } from '../hooks/useReports';
 import { calculateHaversineDistance } from '../utils/haversine';
 import {
@@ -90,6 +90,14 @@ export default function CivicPulseDashboard() {
   const [isPickingImage, setIsPickingImage] = useState(false);
   const [photoError, setPhotoError] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // Hook foto ber-watermark (Dilla): izin JIT, GPS, watermark, simpan ke vault
+  const {
+    takePhoto: takeWatermarkedPhoto,
+    watermarkProps,
+    error: watermarkError,
+    clearError: clearWatermarkError,
+  } = useReportPhoto();
 
   // Status apakah filter saat ini sedang aktif
   const isFilterActive = useMemo(() => {
@@ -172,16 +180,18 @@ export default function CivicPulseDashboard() {
   // Handler: Tutup modal dengan aman (cegah penutupan saat proses async berjalan)
   const handleOpenModal = useCallback(() => {
     setPhotoError(null);
+    clearWatermarkError();
     setIsModalOpen(true);
-  }, []);
+  }, [clearWatermarkError]);
 
   const handleCloseModal = useCallback(() => {
     if (isSubmitting || isPickingImage) {
       return;
     }
     setPhotoError(null);
+    clearWatermarkError();
     setIsModalOpen(false);
-  }, [isSubmitting, isPickingImage]);
+  }, [isSubmitting, isPickingImage, clearWatermarkError]);
 
   // Handler: Pemilihan foto Just-In-Time Permission (Galeri & Kamera)
   const launchPhotoPicker = useCallback(
@@ -191,6 +201,7 @@ export default function CivicPulseDashboard() {
       }
 
       setPhotoError(null);
+      clearWatermarkError();
       setIsPickingImage(true);
 
       try {
@@ -263,16 +274,37 @@ export default function CivicPulseDashboard() {
         setIsPickingImage(false);
       }
     },
-    [isSubmitting, isPickingImage]
+    [isSubmitting, isPickingImage, clearWatermarkError]
   );
 
   const handlePickFromGallery = useCallback(() => {
     void launchPhotoPicker('gallery');
   }, [launchPhotoPicker]);
 
-  const handleTakePhoto = useCallback(() => {
-    void launchPhotoPicker('camera');
-  }, [launchPhotoPicker]);
+  // Ambil Foto -> pakai hook Dilla (izin JIT kamera+lokasi, GPS, watermark, simpan ke vault)
+  const handleTakePhoto = useCallback(async () => {
+    if (isSubmitting || isPickingImage) {
+      return;
+    }
+
+    setPhotoError(null);
+    clearWatermarkError();
+    setIsPickingImage(true);
+
+    try {
+      const result = await takeWatermarkedPhoto();
+      if (result) {
+        setSelectedImageUri(result.uri);
+      }
+    } finally {
+      setIsPickingImage(false);
+    }
+  }, [
+    isSubmitting,
+    isPickingImage,
+    takeWatermarkedPhoto,
+    clearWatermarkError,
+  ]);
 
   const handleRemovePhoto = useCallback(() => {
     if (isSubmitting || isPickingImage) {
@@ -280,11 +312,13 @@ export default function CivicPulseDashboard() {
     }
     setSelectedImageUri(null);
     setPhotoError(null);
-  }, [isSubmitting, isPickingImage]);
+    clearWatermarkError();
+  }, [isSubmitting, isPickingImage, clearWatermarkError]);
 
   const handleDismissPhotoError = useCallback(() => {
     setPhotoError(null);
-  }, []);
+    clearWatermarkError();
+  }, [clearWatermarkError]);
 
   // Handler: Pengiriman Laporan Baru
   const handleCreateReport = useCallback(async () => {
@@ -336,12 +370,13 @@ export default function CivicPulseDashboard() {
       setReporterName('');
       setSelectedImageUri(null);
       setPhotoError(null);
+      clearWatermarkError();
       setIsModalOpen(false);
 
       Alert.alert(
         'Berhasil',
         attachedImageUri
-          ? 'Laporan warga berhasil dicatat! Foto dilampirkan menggunakan URI lokal sementara perangkat.'
+          ? 'Laporan warga berhasil dicatat! Foto dilampirkan bersama laporan.'
           : 'Laporan warga berhasil dicatat dan dipublikasikan!'
       );
     } catch (err: any) {
@@ -365,6 +400,7 @@ export default function CivicPulseDashboard() {
     reporterName,
     selectedImageUri,
     addReport,
+    clearWatermarkError,
   ]);
 
   // Key extractor untuk FlatList
@@ -817,9 +853,11 @@ export default function CivicPulseDashboard() {
                 imageUri={selectedImageUri}
                 isPicking={isPickingImage}
                 isDisabled={isSubmitting}
-                errorMessage={photoError}
+                errorMessage={photoError ?? watermarkError}
                 onPickFromGallery={handlePickFromGallery}
-                onTakePhoto={handleTakePhoto}
+                onTakePhoto={() => {
+                  void handleTakePhoto();
+                }}
                 onRemovePhoto={handleRemovePhoto}
                 onDismissError={handleDismissPhotoError}
               />
@@ -863,6 +901,14 @@ export default function CivicPulseDashboard() {
               </TouchableOpacity>
             </View>
           </View>
+
+          {/* Watermark offscreen (Dilla): dirender sementara saat proses foto berjalan */}
+          {watermarkProps ? (
+            <WatermarkedPhoto
+              {...watermarkProps}
+              ref={watermarkProps.ref as React.RefObject<View>}
+            />
+          ) : null}
         </KeyboardAvoidingView>
       </Modal>
     </SafeAreaView>

@@ -15,6 +15,7 @@ import {
   Text,
   View,
   ViewStyle,
+  useWindowDimensions,
 } from 'react-native';
 import { captureRef } from 'react-native-view-shot';
 
@@ -30,8 +31,7 @@ export interface WatermarkedPhotoProps {
   onImageError?: () => void;
 }
 
-const OFFSCREEN_CAPTURE_WIDTH = 1080;
-const OFFSCREEN_CAPTURE_HEIGHT = 810;
+const MAX_CAPTURE_WIDTH = 540;
 
 const formatWatermarkTimestamp = (timestamp: string | number): string => {
   const date = new Date(timestamp);
@@ -88,6 +88,9 @@ const WatermarkedPhotoComponent = forwardRef<View, WatermarkedPhotoProps>(
     },
     ref
   ) => {
+    const windowWidth = useWindowDimensions().width;
+    const captureWidth = Math.min(windowWidth, MAX_CAPTURE_WIDTH);
+
     const watermarkText = useMemo(() => {
       const formattedLat = latitude.toFixed(6);
       const formattedLng = longitude.toFixed(6);
@@ -101,7 +104,12 @@ const WatermarkedPhotoComponent = forwardRef<View, WatermarkedPhotoProps>(
         collapsable={false}
         style={[
           styles.container,
-          offscreen ? styles.offscreenCanvas : styles.inlineCanvas,
+          offscreen
+            ? {
+                width: captureWidth,
+                height: captureWidth * (3 / 4),
+              }
+            : styles.inlineCanvas,
           style,
         ]}
       >
@@ -151,9 +159,10 @@ export const WatermarkedPhoto = React.memo(WatermarkedPhotoComponent);
 const styles = StyleSheet.create({
   offscreenWrapper: {
     position: 'absolute',
-    left: -10000,
+    left: 0,
     top: 0,
     opacity: 1,
+    zIndex: -1,
   },
   container: {
     position: 'relative',
@@ -164,10 +173,6 @@ const styles = StyleSheet.create({
     width: '100%',
     aspectRatio: 4 / 3,
     borderRadius: 12,
-  },
-  offscreenCanvas: {
-    width: OFFSCREEN_CAPTURE_WIDTH,
-    height: OFFSCREEN_CAPTURE_HEIGHT,
   },
   image: {
     width: '100%',
@@ -187,8 +192,9 @@ const styles = StyleSheet.create({
   },
   overlayBadgeLarge: {
     left: 24,
+    right: 24,
     bottom: 24,
-    maxWidth: OFFSCREEN_CAPTURE_WIDTH - 48,
+    maxWidth: MAX_CAPTURE_WIDTH - 48,
     paddingHorizontal: 18,
     paddingVertical: 10,
   },

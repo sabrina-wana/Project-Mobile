@@ -235,6 +235,7 @@ export const useReportPhoto = (): UseReportPhotoState => {
           }, WATERMARK_RENDER_TIMEOUT_MS);
 
           const handleImageLoad = () => {
+            console.log('[useReportPhoto] Gambar watermark sudah termuat.');
             scheduleAnimationFrame(() => {
               scheduleAnimationFrame(() => {
                 if (pendingRenderRef.current) {
@@ -273,7 +274,10 @@ export const useReportPhoto = (): UseReportPhotoState => {
           }
         });
 
-        return await captureWatermarkedPhoto(viewShotRef);
+        console.log('[useReportPhoto] Watermark ter-render; gambar siap di-capture.');
+        const capturedUri = await captureWatermarkedPhoto(viewShotRef);
+        console.log('[useReportPhoto] Capture watermark selesai.');
+        return capturedUri;
       } finally {
         cancelTrackedTimeout(renderTimeoutId);
         pendingRenderRef.current = null;
@@ -294,7 +298,9 @@ export const useReportPhoto = (): UseReportPhotoState => {
       }
 
       try {
+        console.log('[useReportPhoto] takePhoto dimulai; meminta izin kamera.');
         const cameraPermission = await requestCamera();
+        console.log(`[useReportPhoto] Izin kamera: ${cameraPermission}.`);
         if (cameraPermission !== 'granted') {
           throw new Error(
             cameraPermission === 'blocked'
@@ -303,7 +309,9 @@ export const useReportPhoto = (): UseReportPhotoState => {
           );
         }
 
+        console.log('[useReportPhoto] Meminta izin lokasi.');
         const locationPermission = await requestLocation();
+        console.log(`[useReportPhoto] Izin lokasi: ${locationPermission}.`);
         if (locationPermission !== 'granted') {
           throw new Error(
             locationPermission === 'blocked'
@@ -323,7 +331,9 @@ export const useReportPhoto = (): UseReportPhotoState => {
         }
 
         const rawPhotoUri = cameraResult.assets[0].uri;
+        console.log('[useReportPhoto] Foto kamera diambil.');
         const { latitude, longitude } = await resolveCoordinates();
+        console.log('[useReportPhoto] Koordinat GPS didapat.');
         const timestamp = new Date().toISOString();
 
         const watermarkedTempUri = await renderAndCaptureWatermark(
@@ -335,6 +345,9 @@ export const useReportPhoto = (): UseReportPhotoState => {
 
         const targetReportId = reportId?.trim() || generateFallbackReportId();
         const permanentUri = await savePhoto(watermarkedTempUri, targetReportId);
+        console.log(
+          `[useReportPhoto] Foto ber-watermark tersimpan ke vault: ${permanentUri}`
+        );
 
         return {
           uri: permanentUri,
