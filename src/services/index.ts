@@ -5,3 +5,4 @@
 
 export * from './mockData';
 export * from './reportService';
+export * from './secureStorage';
