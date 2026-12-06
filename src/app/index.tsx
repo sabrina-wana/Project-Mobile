@@ -85,6 +85,7 @@ export default function CivicPulseDashboard() {
   const { searchInput, onSearchChange, clearSearch } = useReportSearch();
   const {
     takePhoto,
+    pickFromGallery,
     loading: isPhotoCapturing,
     error: photoError,
     watermarkProps,
@@ -104,6 +105,10 @@ export default function CivicPulseDashboard() {
   const [newLng, setNewLng] = useState('112.6300');
   const [reporterName, setReporterName] = useState('');
   const [newImageUrl, setNewImageUrl] = useState<string | undefined>(undefined);
+  const [newImageAspectRatio, setNewImageAspectRatio] = useState<number>();
+  const [newCoordinateSource, setNewCoordinateSource] = useState<
+    'exif' | 'device' | null
+  >(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   // Status apakah filter saat ini sedang aktif
@@ -169,10 +174,24 @@ export default function CivicPulseDashboard() {
     const captured = await takePhoto();
     if (captured?.uri) {
       setNewImageUrl(captured.uri);
+      setNewImageAspectRatio(undefined);
       setNewLat(captured.latitude.toFixed(6));
       setNewLng(captured.longitude.toFixed(6));
+      setNewCoordinateSource('device');
     }
   }, [clearPhotoError, takePhoto]);
+
+  const handlePickPhotoFromGallery = useCallback(async () => {
+    clearPhotoError();
+    const selected = await pickFromGallery();
+    if (selected?.uri) {
+      setNewImageUrl(selected.uri);
+      setNewImageAspectRatio(undefined);
+      setNewLat(selected.latitude.toFixed(6));
+      setNewLng(selected.longitude.toFixed(6));
+      setNewCoordinateSource(selected.coordinateSource);
+    }
+  }, [clearPhotoError, pickFromGallery]);
 
   // Handler: Memilih laporan
   const handleSelectReport = useCallback(
@@ -253,6 +272,8 @@ export default function CivicPulseDashboard() {
       setNewAddress('');
       setReporterName('');
       setNewImageUrl(undefined);
+      setNewImageAspectRatio(undefined);
+      setNewCoordinateSource(null);
       setIsModalOpen(false);
 
       Alert.alert(
@@ -735,10 +756,24 @@ export default function CivicPulseDashboard() {
                     {isPhotoCapturing ? 'Menyiapkan Foto...' : '📷 Ambil Foto Ber-Watermark'}
                   </Text>
                 </TouchableOpacity>
+                <TouchableOpacity
+                  style={styles.photoCaptureButton}
+                  onPress={handlePickPhotoFromGallery}
+                  disabled={isPhotoCapturing || isSubmitting}
+                  accessible={true}
+                  accessibilityRole="button"
+                  accessibilityLabel="Pilih foto dari galeri"
+                >
+                  <Text style={styles.photoCaptureText}>Pilih Galeri</Text>
+                </TouchableOpacity>
                 {newImageUrl ? (
                   <TouchableOpacity
                     style={styles.photoClearButton}
-                    onPress={() => setNewImageUrl(undefined)}
+                    onPress={() => {
+                      setNewImageUrl(undefined);
+                      setNewImageAspectRatio(undefined);
+                      setNewCoordinateSource(null);
+                    }}
                   >
                     <Text style={styles.photoClearText}>Hapus</Text>
                   </TouchableOpacity>
@@ -750,9 +785,31 @@ export default function CivicPulseDashboard() {
               {newImageUrl ? (
                 <Image
                   source={{ uri: newImageUrl }}
-                  style={styles.modalPhotoPreview}
-                  resizeMode="cover"
+                  style={[
+                    styles.modalPhotoPreview,
+                    { aspectRatio: newImageAspectRatio ?? 4 / 3 },
+                  ]}
+                  resizeMode="contain"
+                  onLoad={({ nativeEvent }) => {
+                    const { width: imageWidth, height: imageHeight } =
+                      nativeEvent.source;
+                    if (imageWidth > 0 && imageHeight > 0) {
+                      setNewImageAspectRatio(imageWidth / imageHeight);
+                    }
+                  }}
                 />
+              ) : null}
+              {newImageUrl ? (
+                <>
+                  <Text style={styles.photoStorageText}>
+                    Foto tersimpan di penyimpanan aplikasi.
+                  </Text>
+                  {newCoordinateSource === 'device' ? (
+                    <Text style={styles.photoStorageText}>
+                      Koordinat memakai posisi perangkat saat ini.
+                    </Text>
+                  ) : null}
+                </>
               ) : null}
 
               {/* 8. Nama Pelapor */}
@@ -1212,9 +1269,13 @@ const styles = StyleSheet.create({
   },
   modalPhotoPreview: {
     width: '100%',
-    height: 140,
     borderRadius: 10,
     backgroundColor: '#E2E8F0',
     marginBottom: 8,
+  },
+  photoStorageText: {
+    fontSize: 11,
+    color: '#64748B',
+    marginBottom: 4,
   },
 });

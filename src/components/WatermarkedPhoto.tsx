@@ -6,7 +6,7 @@
  * serta menyediakan helper capture menggunakan react-native-view-shot (JPG, 0.9).
  */
 
-import React, { forwardRef, useMemo } from 'react';
+import React, { forwardRef, useEffect, useMemo, useState } from 'react';
 import {
   Image,
   ImageStyle,
@@ -31,7 +31,7 @@ export interface WatermarkedPhotoProps {
 }
 
 const OFFSCREEN_CAPTURE_WIDTH = 1080;
-const OFFSCREEN_CAPTURE_HEIGHT = 810;
+const MAX_OFFSCREEN_CAPTURE_HEIGHT = 1920;
 
 const formatWatermarkTimestamp = (timestamp: string | number): string => {
   const date = new Date(timestamp);
@@ -88,6 +88,48 @@ const WatermarkedPhotoComponent = forwardRef<View, WatermarkedPhotoProps>(
     },
     ref
   ) => {
+    const [imageDimensions, setImageDimensions] = useState<{
+      uri: string;
+      width: number;
+      height: number;
+    } | null>(null);
+    const [inlineCanvasWidth, setInlineCanvasWidth] = useState(0);
+
+    useEffect(() => {
+      let isActive = true;
+      setImageDimensions(null);
+
+      Image.getSize(
+        uri,
+        (width, height) => {
+          if (isActive && width > 0 && height > 0) {
+            setImageDimensions({ uri, width, height });
+          }
+        },
+        () => {
+          if (isActive) {
+            onImageError?.();
+          }
+        }
+      );
+
+      return () => {
+        isActive = false;
+      };
+    }, [onImageError, uri]);
+
+    const dimensions =
+      imageDimensions?.uri === uri ? imageDimensions : undefined;
+    const canvasWidth = offscreen
+      ? OFFSCREEN_CAPTURE_WIDTH
+      : inlineCanvasWidth;
+    const offscreenHeight = dimensions
+      ? Math.min(
+          (OFFSCREEN_CAPTURE_WIDTH * dimensions.height) / dimensions.width,
+          MAX_OFFSCREEN_CAPTURE_HEIGHT
+        )
+      : 0;
+
     const watermarkText = useMemo(() => {
       const formattedLat = latitude.toFixed(6);
       const formattedLng = longitude.toFixed(6);
@@ -101,18 +143,32 @@ const WatermarkedPhotoComponent = forwardRef<View, WatermarkedPhotoProps>(
         collapsable={false}
         style={[
           styles.container,
-          offscreen ? styles.offscreenCanvas : styles.inlineCanvas,
+          offscreen
+            ? [styles.offscreenCanvas, { height: offscreenHeight }]
+            : [
+                styles.inlineCanvas,
+                dimensions
+                  ? { aspectRatio: dimensions.width / dimensions.height }
+                  : null,
+              ],
           style,
         ]}
+        onLayout={
+          offscreen
+            ? undefined
+            : (event) => setInlineCanvasWidth(event.nativeEvent.layout.width)
+        }
       >
-        <Image
-          source={{ uri }}
-          resizeMode="cover"
-          fadeDuration={0}
-          onLoad={onImageLoad}
-          onError={onImageError}
-          style={[styles.image, imageStyle]}
-        />
+        {dimensions ? (
+          <Image
+            source={{ uri }}
+            resizeMode="contain"
+            fadeDuration={0}
+            onLoad={onImageLoad}
+            onError={onImageError}
+            style={[styles.image, imageStyle]}
+          />
+        ) : null}
         <View
           style={[
             styles.overlayBadge,
@@ -123,6 +179,12 @@ const WatermarkedPhotoComponent = forwardRef<View, WatermarkedPhotoProps>(
             style={[
               styles.overlayText,
               offscreen ? styles.overlayTextLarge : styles.overlayTextCompact,
+              canvasWidth > 0
+                ? {
+                    fontSize: canvasWidth * (offscreen ? 24 / 1080 : 12 / 300),
+                    lineHeight: canvasWidth * (offscreen ? 32 / 1080 : 16 / 300),
+                  }
+                : null,
             ]}
             numberOfLines={2}
           >
@@ -167,7 +229,6 @@ const styles = StyleSheet.create({
   },
   offscreenCanvas: {
     width: OFFSCREEN_CAPTURE_WIDTH,
-    height: OFFSCREEN_CAPTURE_HEIGHT,
   },
   image: {
     width: '100%',
