@@ -29,16 +29,28 @@ export interface CapturedReportPhoto {
   timestamp: string;
 }
 
+export interface GalleryReportPhoto extends CapturedReportPhoto {
+  coordinateSource: 'exif' | 'device';
+}
+
 export interface WatermarkedPhotoRenderProps extends WatermarkedPhotoProps {
   ref: React.RefObject<View | null>;
 }
 
 export interface UseReportPhotoState {
   takePhoto: (reportId?: string) => Promise<CapturedReportPhoto | null>;
+  pickFromGallery: (reportId?: string) => Promise<GalleryReportPhoto | null>;
   loading: boolean;
   error: string | null;
   watermarkProps: WatermarkedPhotoRenderProps | null;
   clearError: () => void;
+}
+
+interface SelectedReportPhoto {
+  rawUri: string;
+  latitude?: number;
+  longitude?: number;
+  timestamp?: string;
 }
 
 interface PendingRenderCallbacks {
@@ -63,6 +75,72 @@ const formatReportPhotoError = (err: unknown): string => {
   }
 
   return 'Terjadi kesalahan saat mengambil dan menyimpan foto laporan.';
+};
+
+const getExifValue = (exif: unknown, key: string): unknown => {
+  if (typeof exif !== 'object' || exif === null) {
+    return undefined;
+  }
+  return (exif as Record<string, unknown>)[key];
+};
+
+const parseExifCoordinateValue = (value: unknown): number | undefined => {
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    return value;
+  }
+  if (
+    Array.isArray(value) &&
+    value.length >= 3 &&
+    value.slice(0, 3).every((part) => typeof part === 'number')
+  ) {
+    return (
+      value[0] +
+      value[1] / 60 +
+      value[2] / 3600
+    );
+  }
+  if (typeof value === 'string' && value.trim()) {
+    const parsed = Number(value);
+    return Number.isFinite(parsed) ? parsed : undefined;
+  }
+  return undefined;
+};
+
+const getExifCoordinates = (
+  exif: unknown
+): { latitude: number; longitude: number } | undefined => {
+  let latitude = parseExifCoordinateValue(getExifValue(exif, 'GPSLatitude'));
+  let longitude = parseExifCoordinateValue(getExifValue(exif, 'GPSLongitude'));
+  if (latitude === undefined || longitude === undefined) {
+    return undefined;
+  }
+
+  const latitudeRef = getExifValue(exif, 'GPSLatitudeRef');
+  const longitudeRef = getExifValue(exif, 'GPSLongitudeRef');
+  if (latitudeRef === 'S') latitude = -Math.abs(latitude);
+  if (longitudeRef === 'W') longitude = -Math.abs(longitude);
+
+  if (Math.abs(latitude) > 90 || Math.abs(longitude) > 180) {
+    return undefined;
+  }
+  return { latitude, longitude };
+};
+
+const getExifTimestamp = (exif: unknown): string | undefined => {
+  const rawTimestamp =
+    getExifValue(exif, 'DateTimeOriginal') ??
+    getExifValue(exif, 'DateTimeDigitized') ??
+    getExifValue(exif, 'DateTime');
+  if (typeof rawTimestamp !== 'string' || !rawTimestamp.trim()) {
+    return undefined;
+  }
+
+  const normalizedTimestamp = rawTimestamp.replace(
+    /^(\d{4}):(\d{2}):(\d{2})\s+/,
+    '$1-$2-$3T'
+  );
+  const date = new Date(normalizedTimestamp);
+  return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
 };
 
 /**
@@ -282,52 +360,36 @@ export const useReportPhoto = (): UseReportPhotoState => {
     [cancelTrackedTimeout, scheduleAnimationFrame, scheduleTimeout]
   );
 
-  /**
-   * Meminta izin JIT, mengambil foto kamera + GPS, menambahkan watermark,
-   * menyimpannya ke vault, dan mengembalikan metadata foto permanen.
-   */
-  const takePhoto = useCallback(
-    async (reportId?: string): Promise<CapturedReportPhoto | null> => {
+  const runPhotoWorkflow = useCallback(
+    async (
+      selectPhoto: () => Promise<SelectedReportPhoto>,
+      reportId?: string
+    ): Promise<GalleryReportPhoto | null> => {
       if (isMountedRef.current) {
         setLoading(true);
         setError(null);
       }
 
       try {
-        const cameraPermission = await requestCamera();
-        if (cameraPermission !== 'granted') {
-          throw new Error(
-            cameraPermission === 'blocked'
-              ? 'Izin kamera diblokir. Aktifkan izin kamera melalui Pengaturan aplikasi.'
-              : 'Izin kamera ditolak. Berikan izin kamera untuk mengambil foto laporan.'
-          );
+        const selectedPhoto = await selectPhoto();
+        let { latitude, longitude } = selectedPhoto;
+        const coordinateSource =
+          latitude !== undefined && longitude !== undefined ? 'exif' : 'device';
+        if (latitude === undefined || longitude === undefined) {
+          const locationPermission = await requestLocation();
+          if (locationPermission !== 'granted') {
+            throw new Error(
+              locationPermission === 'blocked'
+                ? 'Izin lokasi diblokir. Aktifkan izin lokasi melalui Pengaturan aplikasi.'
+                : 'Izin lokasi ditolak. Berikan izin lokasi agar koordinat foto dapat direkam.'
+            );
+          }
+          ({ latitude, longitude } = await resolveCoordinates());
         }
-
-        const locationPermission = await requestLocation();
-        if (locationPermission !== 'granted') {
-          throw new Error(
-            locationPermission === 'blocked'
-              ? 'Izin lokasi diblokir. Aktifkan izin lokasi melalui Pengaturan aplikasi.'
-              : 'Izin lokasi ditolak. Berikan izin lokasi agar koordinat foto dapat direkam.'
-          );
-        }
-
-        const cameraResult = await ImagePicker.launchCameraAsync({
-          mediaTypes: ['images'],
-          quality: 0.9,
-          allowsEditing: false,
-        });
-
-        if (cameraResult.canceled || !cameraResult.assets?.length) {
-          throw new Error('Pengambilan foto dibatalkan.');
-        }
-
-        const rawPhotoUri = cameraResult.assets[0].uri;
-        const { latitude, longitude } = await resolveCoordinates();
-        const timestamp = new Date().toISOString();
+        const timestamp = selectedPhoto.timestamp ?? new Date().toISOString();
 
         const watermarkedTempUri = await renderAndCaptureWatermark(
-          rawPhotoUri,
+          selectedPhoto.rawUri,
           latitude,
           longitude,
           timestamp
@@ -341,10 +403,11 @@ export const useReportPhoto = (): UseReportPhotoState => {
           latitude,
           longitude,
           timestamp,
+          coordinateSource,
         };
       } catch (err) {
         const errorMessage = formatReportPhotoError(err);
-        console.warn('[useReportPhoto] takePhoto gagal:', err);
+        console.warn('[useReportPhoto] Proses foto gagal:', err);
 
         if (isMountedRef.current) {
           setError(errorMessage);
@@ -360,14 +423,71 @@ export const useReportPhoto = (): UseReportPhotoState => {
     },
     [
       renderAndCaptureWatermark,
-      requestCamera,
       requestLocation,
       resolveCoordinates,
     ]
   );
 
+  /**
+   * Meminta izin JIT, mengambil foto kamera + GPS, menambahkan watermark,
+   * menyimpannya ke vault, dan mengembalikan metadata foto permanen.
+   */
+  const takePhoto = useCallback(
+    async (reportId?: string): Promise<CapturedReportPhoto | null> => {
+      const photo = await runPhotoWorkflow(async () => {
+        const cameraPermission = await requestCamera();
+        if (cameraPermission !== 'granted') {
+          throw new Error(
+            cameraPermission === 'blocked'
+              ? 'Izin kamera diblokir. Aktifkan izin kamera melalui Pengaturan aplikasi.'
+              : 'Izin kamera ditolak. Berikan izin kamera untuk mengambil foto laporan.'
+          );
+        }
+
+        const cameraResult = await ImagePicker.launchCameraAsync({
+          mediaTypes: ['images'],
+          quality: 0.9,
+          allowsEditing: false,
+        });
+        if (cameraResult.canceled || !cameraResult.assets?.length) {
+          throw new Error('Pengambilan foto dibatalkan.');
+        }
+        return { rawUri: cameraResult.assets[0].uri };
+      }, reportId);
+
+      if (!photo) return null;
+      const { coordinateSource: _coordinateSource, ...capturedPhoto } = photo;
+      return capturedPhoto;
+    },
+    [requestCamera, runPhotoWorkflow]
+  );
+
+  const pickFromGallery = useCallback(
+    async (reportId?: string): Promise<GalleryReportPhoto | null> =>
+      runPhotoWorkflow(async () => {
+        const galleryResult = await ImagePicker.launchImageLibraryAsync({
+          mediaTypes: ['images'],
+          quality: 0.9,
+          exif: true,
+        });
+        if (galleryResult.canceled || !galleryResult.assets?.length) {
+          throw new Error('Pemilihan foto dibatalkan.');
+        }
+
+        const asset = galleryResult.assets[0];
+        const coordinates = getExifCoordinates(asset.exif);
+        return {
+          rawUri: asset.uri,
+          ...coordinates,
+          timestamp: getExifTimestamp(asset.exif),
+        };
+      }, reportId),
+    [runPhotoWorkflow]
+  );
+
   return {
     takePhoto,
+    pickFromGallery,
     loading,
     error,
     watermarkProps,
