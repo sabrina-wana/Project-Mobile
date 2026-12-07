@@ -2,15 +2,20 @@
  * Civic Pulse & Community Disaster Management (SDG 11)
  * Root Layout for Expo Router
  *
- * Milestone 2 (Pertemuan 10):
- * Menjalankan hidrasi sesi terenkripsi (`hydrate`) sekali saat aplikasi dimulai
- * dan menahan render konten utama sampai `isHydrated` bernilai `true`.
+ * Milestone 2 & 4 (Pertemuan 10 & 12):
+ * - Membungkus root dengan `SafeAreaProvider` secara eksplisit.
+ * - Menjalankan hidrasi sesi terenkripsi (`hydrate`) sekali saat aplikasi dimulai
+ *   dan menampilkan Skeleton Loader sampai `isHydrated` bernilai `true`.
+ * - Mendaftarkan rute `index` dan `security` (Layar Sesi & Keamanan).
  */
 
 import { Stack } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import React, { useEffect } from 'react';
-import { ActivityIndicator, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, View } from 'react-native';
+import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { SkeletonCard } from '../components/SkeletonCard';
+import { SkeletonStats } from '../components/SkeletonStats';
 import { useSessionStore } from '../store/useSessionStore';
 
 export default function RootLayout() {
@@ -32,53 +37,71 @@ export default function RootLayout() {
     };
   }, [hydrate]);
 
-  if (!isHydrated) {
-    return (
-      <View style={styles.hydrationContainer}>
-        <StatusBar style="dark" />
-        <ActivityIndicator size="large" color="#0284C7" />
-        <Text style={styles.hydrationText}>Memulihkan sesi aman...</Text>
-      </View>
-    );
-  }
-
   return (
-    <>
+    <SafeAreaProvider>
       <StatusBar style="dark" />
-      <Stack
-        screenOptions={{
-          headerStyle: {
-            backgroundColor: '#0284C7',
-          },
-          headerTintColor: '#FFFFFF',
-          headerTitleStyle: {
-            fontWeight: '700',
-          },
-        }}
-      >
-        <Stack.Screen
-          name="index"
-          options={{
-            title: 'Civic Pulse (SDG 11)',
+      {!isHydrated ? (
+        <SafeAreaView
+          edges={['top', 'left', 'right', 'bottom']}
+          style={styles.hydrationSafeArea}
+        >
+          <ScrollView
+            showsVerticalScrollIndicator={false}
+            contentContainerStyle={styles.hydrationScroll}
+          >
+            <View style={styles.hydrationHeaderStub} />
+            <SkeletonStats />
+            <View style={styles.hydrationCardList}>
+              <SkeletonCard />
+              <SkeletonCard />
+            </View>
+          </ScrollView>
+        </SafeAreaView>
+      ) : (
+        <Stack
+          screenOptions={{
+            headerStyle: {
+              backgroundColor: '#0284C7',
+            },
+            headerTintColor: '#FFFFFF',
+            headerTitleStyle: {
+              fontWeight: '700',
+            },
           }}
-        />
-      </Stack>
-    </>
+        >
+          <Stack.Screen
+            name="index"
+            options={{
+              title: 'Civic Pulse (SDG 11)',
+            }}
+          />
+          <Stack.Screen
+            name="security"
+            options={{
+              title: 'Sesi & Keamanan',
+            }}
+          />
+        </Stack>
+      )}
+    </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
-  hydrationContainer: {
+  hydrationSafeArea: {
     flex: 1,
-    alignItems: 'center',
-    justifyContent: 'center',
     backgroundColor: '#F8FAFC',
-    padding: 24,
   },
-  hydrationText: {
-    marginTop: 12,
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#475569',
+  hydrationScroll: {
+    paddingBottom: 24,
+  },
+  hydrationHeaderStub: {
+    height: 76,
+    backgroundColor: '#0284C7',
+    marginBottom: 4,
+  },
+  hydrationCardList: {
+    paddingHorizontal: 16,
+    marginTop: 8,
   },
 });

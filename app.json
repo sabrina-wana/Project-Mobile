@@ -3,7 +3,7 @@
     "name": "Civic Pulse",
     "slug": "civic-pulse",
     "version": "1.0.0",
-    "orientation": "portrait",
+    "orientation": "default",
     "scheme": "civicpulse",
     "userInterfaceStyle": "automatic",
     "newArchEnabled": true,

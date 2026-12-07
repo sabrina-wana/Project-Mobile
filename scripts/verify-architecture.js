@@ -10,6 +10,7 @@
  * 4. Kesiapan integrasi spasial LBS (Dilla) & UI (Naila).
  * 5. Keamanan penyimpanan terenkripsi (SecureStore) & offline-first persistence (AsyncStorage).
  * 7. Alur data reaktif (RxJS), real-time stream ter-buffer, dan offline fallback (NetInfo).
+ * 8. Responsivitas, SafeAreaProvider, KeyboardAvoidingView Android, Reanimated cleanup, dan layar Security.
  */
 
 const fs = require('fs');
@@ -18,7 +19,7 @@ const path = require('path');
 console.log('================================================================');
 console.log('CIVIC PULSE — ARCHITECTURE & STATE FLOW VERIFICATION');
 console.log('Role: Sabrina / Lead Engineer');
-console.log('Milestone: Pertemuan 11 — Milestone 3 (RxJS, Real-time & Offline)');
+console.log('Milestone: Pertemuan 12 — Milestone 4 (UI Responsif, Animasi & Security)');
 console.log('================================================================\n');
 
 let passedTests = 0;
@@ -366,6 +367,103 @@ assert(
     webViewMapCode.includes('fallback-canvas') &&
     webViewMapCode.includes('linear-gradient'),
   'WebViewMap.tsx menjaga marker tetap tampil di atas latar grid saat tile offline/gagal dimuat'
+);
+
+console.log('\n--- Test 8: Responsive UI, Reanimated Lifecycle, SafeArea & Security Screen (Milestone 4) ---');
+const packageJson = JSON.parse(
+  fs.readFileSync(path.join(__dirname, '../package.json'), 'utf-8')
+);
+const reanimatedComponents = allSrcFiles.filter((filePath) => {
+  const rel = path.relative(srcDir, filePath).replace(/\\/g, '/');
+  if (!rel.startsWith('components/')) return false;
+  const code = stripComments(fs.readFileSync(filePath, 'utf-8'));
+  return code.includes('react-native-reanimated');
+});
+
+assert(
+  Boolean(packageJson.dependencies['react-native-reanimated']) &&
+    reanimatedComponents.length >= 2,
+  'react-native-reanimated terpasang di package.json dan dipakai di >= 2 komponen'
+);
+
+const skeletonCardExists = fs.existsSync(path.join(srcDir, 'components/SkeletonCard.tsx'));
+const skeletonStatsExists = fs.existsSync(path.join(srcDir, 'components/SkeletonStats.tsx'));
+assert(
+  skeletonCardExists && skeletonStatsExists,
+  'SkeletonCard.tsx dan SkeletonStats.tsx tersedia di src/components/'
+);
+
+const usesWindowDimensions = allSrcFiles.some((filePath) => {
+  const code = stripComments(fs.readFileSync(filePath, 'utf-8'));
+  return code.includes('useWindowDimensions');
+});
+const usesLegacyDimensionsGet = allSrcFiles.some((filePath) => {
+  const code = stripComments(fs.readFileSync(filePath, 'utf-8'));
+  return code.includes('Dimensions.get');
+});
+assert(
+  usesWindowDimensions && !usesLegacyDimensionsGet,
+  'Layout responsif memakai useWindowDimensions dan tidak memakai Dimensions.get'
+);
+
+const reportFormModalCode = fs.readFileSync(
+  path.join(srcDir, 'components/ReportFormModal.tsx'),
+  'utf-8'
+);
+assert(
+  reportFormModalCode.includes('KeyboardAvoidingView') &&
+    reportFormModalCode.includes("Platform.OS === 'ios' ? 'padding' : 'height'"),
+  'KeyboardAvoidingView pada ReportFormModal memiliki behavior eksplisit untuk Android dan iOS'
+);
+
+assert(
+  rootLayoutCode.includes('SafeAreaProvider') &&
+    rootLayoutCode.includes('name="security"'),
+  '_layout.tsx membungkus root dengan SafeAreaProvider dan mendaftarkan rute security'
+);
+
+const appJson = JSON.parse(
+  fs.readFileSync(path.join(__dirname, '../app.json'), 'utf-8')
+);
+assert(
+  appJson.expo?.orientation !== 'portrait',
+  'app.json tidak mengunci orientasi portrait (mendukung rotasi layar)'
+);
+
+const repeatAnimFiles = allSrcFiles.filter((filePath) => {
+  const code = stripComments(fs.readFileSync(filePath, 'utf-8'));
+  return code.includes('withRepeat(');
+});
+const allRepeatAnimationsCleaned =
+  repeatAnimFiles.length > 0 &&
+  repeatAnimFiles.every((filePath) => {
+    const code = stripComments(fs.readFileSync(filePath, 'utf-8'));
+    return code.includes('cancelAnimation(');
+  });
+assert(
+  allRepeatAnimationsCleaned,
+  'Semua animasi berulang (withRepeat) memiliki cleanup cancelAnimation()'
+);
+
+assert(
+  webViewMapCode.includes('invalidateSize(') &&
+    webViewMapCode.includes('INVALIDATE_SIZE') &&
+    webViewMapCode.includes('clearTimeout('),
+  'WebViewMap.tsx memanggil map.invalidateSize() saat ukuran berubah dan membersihkan timer saat unmount'
+);
+
+const securityScreenPath = path.join(srcDir, 'app/security.tsx');
+const securityScreenExists = fs.existsSync(securityScreenPath);
+const securityScreenCode = securityScreenExists
+  ? fs.readFileSync(securityScreenPath, 'utf-8')
+  : '';
+assert(
+  securityScreenExists &&
+    securityScreenCode.includes('useSessionStore') &&
+    securityScreenCode.includes('tersimpan (terenkripsi)') &&
+    securityScreenCode.includes('nikMasked') &&
+    !securityScreenCode.includes('{token}'),
+  'src/app/security.tsx tersedia, memakai useSessionStore, dan tidak menampilkan token mentah'
 );
 
 console.log('\n================================================================');

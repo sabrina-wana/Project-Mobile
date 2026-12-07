@@ -10,11 +10,19 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   Image,
+  Pressable,
   StyleSheet,
   Text,
   TouchableOpacity,
   View,
 } from 'react-native';
+import Animated, {
+  FadeInDown,
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+} from 'react-native-reanimated';
 import { isFileAvailable } from '../services/fileVault';
 import { Report, ReportStatus, ReportUrgency } from '../types/report';
 import { CategoryBadge } from './CategoryBadge';
@@ -22,12 +30,17 @@ import { StatusBadge } from './StatusBadge';
 
 export interface ReportCardProps {
   report: Report;
+  index?: number;
   isSelected?: boolean;
   distanceMeters?: number | null;
   onPress?: () => void;
+  onPressReport?: (id: string) => void;
   onLocationPress?: () => void;
+  onLocationPressReport?: (report: Report) => void;
   onStatusChange?: (id: string, nextStatus: ReportStatus) => void;
 }
+
+const PRESS_SPRING_CONFIG = { damping: 16, stiffness: 280, mass: 0.6 };
 
 const URGENCY_CONFIG: Record<
   ReportUrgency,
@@ -68,13 +81,47 @@ const formatDistance = (meters: number): string => {
 
 const ReportCardComponent: React.FC<ReportCardProps> = ({
   report,
+  index,
   isSelected = false,
   distanceMeters = null,
   onPress,
+  onPressReport,
   onLocationPress,
+  onLocationPressReport,
   onStatusChange,
 }) => {
-  // Format tanggal ter-memoize untuk efisiensi
+  const reduceMotion = useReducedMotion();
+  const cardScale = useSharedValue(1);
+  const animatedCardStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: cardScale.value }],
+  }));
+
+  const enteringAnimation = useMemo(() => {
+    if (reduceMotion || typeof index !== 'number' || index >= 8) {
+      return undefined;
+    }
+    return FadeInDown.delay(index * 40).duration(240);
+  }, [index, reduceMotion]);
+
+  const handlePressIn = useCallback(() => {
+    if (!reduceMotion) {
+      cardScale.value = withSpring(0.98, PRESS_SPRING_CONFIG);
+    }
+  }, [cardScale, reduceMotion]);
+
+  const handlePressOut = useCallback(() => {
+    if (!reduceMotion) {
+      cardScale.value = withSpring(1, PRESS_SPRING_CONFIG);
+    }
+  }, [cardScale, reduceMotion]);
+
+  const handleCardPress = useCallback(() => {
+    if (onPressReport) {
+      onPressReport(report.id);
+    } else {
+      onPress?.();
+    }
+  }, [onPress, onPressReport, report.id]);
   const formattedDate = useMemo(() => {
     try {
       return new Date(report.createdAt).toLocaleDateString('id-ID', {
@@ -147,18 +194,17 @@ const ReportCardComponent: React.FC<ReportCardProps> = ({
     return 'Buka Ulang ↺';
   }, [report.status]);
 
-  const handleLocationPress = () => {
-    console.log('[ReportCard] onPress "Peta ›":', {
-      id: report.id,
-      title: report.title,
-      location: report.location,
-    });
-    if (onLocationPress) {
+  const handleLocationPress = useCallback(() => {
+    if (onLocationPressReport) {
+      onLocationPressReport(report);
+    } else if (onLocationPress) {
       onLocationPress();
+    } else if (onPressReport) {
+      onPressReport(report.id);
     } else if (onPress) {
       onPress();
     }
-  };
+  }, [onLocationPress, onLocationPressReport, onPress, onPressReport, report]);
 
   const formattedDistance =
     distanceMeters !== null && Number.isFinite(distanceMeters)
@@ -166,16 +212,18 @@ const ReportCardComponent: React.FC<ReportCardProps> = ({
       : null;
 
   return (
-    <TouchableOpacity
-      activeOpacity={0.8}
-      onPress={onPress}
-      accessible={true}
-      accessibilityRole="button"
-      accessibilityLabel={`Laporan ${report.title}, status ${report.status}, urgensi ${urgency.label}`}
-      accessibilityHint="Ketuk untuk melihat detail dan fokus pada peta"
-      style={[styles.card, isSelected && styles.cardSelected]}
-    >
-      {/* 1. Header Kartu: Kategori, Urgensi, & Status */}
+    <Animated.View entering={enteringAnimation} style={animatedCardStyle}>
+      <Pressable
+        onPress={handleCardPress}
+        onPressIn={handlePressIn}
+        onPressOut={handlePressOut}
+        accessible={true}
+        accessibilityRole="button"
+        accessibilityLabel={`Laporan ${report.title}, status ${report.status}, urgensi ${urgency.label}`}
+        accessibilityState={{ selected: isSelected }}
+        accessibilityHint="Ketuk untuk melihat detail dan fokus pada peta"
+        style={[styles.card, isSelected && styles.cardSelected]}
+      >
       <View style={styles.header}>
         <View style={styles.headerLeftBadges}>
           <CategoryBadge category={report.category} />
@@ -189,7 +237,6 @@ const ReportCardComponent: React.FC<ReportCardProps> = ({
         <StatusBadge status={report.status} />
       </View>
 
-      {/* 2. Judul & Rincian Laporan */}
       <Text style={styles.title} numberOfLines={2}>
         {report.title}
       </Text>
@@ -197,7 +244,6 @@ const ReportCardComponent: React.FC<ReportCardProps> = ({
         {report.description}
       </Text>
 
-      {/* Foto Bukti Laporan (Sandbox Lokal Tetap Tampil Saat Offline) */}
       {photoVisible && report.imageUrl ? (
         <View style={styles.photoWrapper}>
           <Image
@@ -211,7 +257,6 @@ const ReportCardComponent: React.FC<ReportCardProps> = ({
         </View>
       ) : null}
 
-      {/* 3. Informasi Lokasi Spasial (Disiapkan untuk LBS Dilla) */}
       <TouchableOpacity
         activeOpacity={0.75}
         onPress={handleLocationPress}
@@ -260,7 +305,6 @@ const ReportCardComponent: React.FC<ReportCardProps> = ({
         </View>
       </TouchableOpacity>
 
-      {/* 4. Metadata Pelapor & Dukungan Warga (Upvotes) */}
       <View style={styles.metaRow}>
         <Text style={styles.reporterText} numberOfLines={1}>
           👤 {report.reporter?.name || (report.reporter?.isAnonymous ? 'Warga Anonim' : 'Warga Peduli')}
@@ -272,7 +316,6 @@ const ReportCardComponent: React.FC<ReportCardProps> = ({
         )}
       </View>
 
-      {/* 5. Footer Kartu: Timestamp & Action Button */}
       <View style={styles.footer}>
         <Text style={styles.timestamp}>🕒 {formattedDate}</Text>
 
@@ -280,6 +323,7 @@ const ReportCardComponent: React.FC<ReportCardProps> = ({
           <TouchableOpacity
             style={styles.actionButton}
             onPress={handleNextStatus}
+            hitSlop={8}
             accessible={true}
             accessibilityRole="button"
             accessibilityLabel={`Ubah status laporan ${report.title}`}
@@ -288,11 +332,11 @@ const ReportCardComponent: React.FC<ReportCardProps> = ({
           </TouchableOpacity>
         )}
       </View>
-    </TouchableOpacity>
+      </Pressable>
+    </Animated.View>
   );
 };
 
-// Optimasi Re-render dengan React.memo
 export const ReportCard = React.memo(ReportCardComponent);
 
 const styles = StyleSheet.create({
@@ -361,7 +405,7 @@ const styles = StyleSheet.create({
   },
   photoWrapper: {
     width: '100%',
-    height: 156,
+    aspectRatio: 4 / 3,
     borderRadius: 10,
     overflow: 'hidden',
     backgroundColor: '#E2E8F0',
@@ -407,11 +451,13 @@ const styles = StyleSheet.create({
   },
   mapFocusButton: {
     backgroundColor: '#E0F2FE',
-    paddingHorizontal: 8,
-    paddingVertical: 3,
+    paddingHorizontal: 10,
+    paddingVertical: 6,
+    minHeight: 32,
     borderRadius: 6,
     borderWidth: 1,
     borderColor: '#BAE6FD',
+    justifyContent: 'center',
   },
   mapFocusHint: {
     fontSize: 11,
@@ -485,15 +531,17 @@ const styles = StyleSheet.create({
   },
   actionButton: {
     backgroundColor: '#F1F5F9',
-    paddingHorizontal: 10,
-    paddingVertical: 5,
-    borderRadius: 6,
+    paddingHorizontal: 12,
+    paddingVertical: 8,
+    minHeight: 36,
+    borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: '#CBD5E1',
+    justifyContent: 'center',
   },
   actionButtonText: {
-    fontSize: 11,
+    fontSize: 12,
     fontWeight: '700',
-    color: '#0284C7',
+    color: '#0369A1',
   },
 });

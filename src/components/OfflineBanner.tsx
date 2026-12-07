@@ -1,26 +1,35 @@
 /**
  * Civic Pulse & Community Disaster Management (SDG 11)
- * Lead Engineer: Milestone 3 (Pertemuan 11)
+ * Lead Engineer: Milestone 3 & 4 (Pertemuan 11-12)
  *
  * OfflineBanner Component
  * Banner status non-intrusif di aliran layout normal (tidak menutupi konten)
- * untuk menginformasikan mode offline tanpa error merah yang mengganggu.
+ * dengan animasi transisi UI-thread (FadeInDown/FadeOutUp) yang menghormati Reduce Motion.
  */
 
 import React from 'react';
 import { StyleSheet, Text, View } from 'react-native';
+import Animated, {
+  FadeInDown,
+  FadeOutUp,
+  useReducedMotion,
+} from 'react-native-reanimated';
 
 export interface OfflineBannerProps {
   isOffline: boolean;
 }
 
 const OfflineBannerComponent: React.FC<OfflineBannerProps> = ({ isOffline }) => {
+  const reduceMotion = useReducedMotion();
+
   if (!isOffline) {
     return null;
   }
 
   return (
-    <View
+    <Animated.View
+      entering={reduceMotion ? undefined : FadeInDown.duration(220)}
+      exiting={reduceMotion ? undefined : FadeOutUp.duration(180)}
       accessible={true}
       accessibilityRole="text"
       accessibilityLabel="Mode offline aktif. Menampilkan data tersimpan dan pembaruan real-time dijeda."
@@ -33,7 +42,7 @@ const OfflineBannerComponent: React.FC<OfflineBannerProps> = ({ isOffline }) => 
           Menampilkan data tersimpan • Pembaruan real-time dijeda
         </Text>
       </View>
-    </View>
+    </Animated.View>
   );
 };
 
