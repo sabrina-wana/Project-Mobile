@@ -75,6 +75,7 @@ const FilterBarComponent: React.FC<FilterBarProps> = ({
         {searchQuery.length > 0 && (
           <TouchableOpacity
             onPress={() => onSearchChange('')}
+            hitSlop={10}
             accessible={true}
             accessibilityRole="button"
             accessibilityLabel="Hapus pencarian"
@@ -92,6 +93,7 @@ const FilterBarComponent: React.FC<FilterBarProps> = ({
           {isFilterActive && (
             <TouchableOpacity
               onPress={onResetFilters}
+              hitSlop={10}
               accessible={true}
               accessibilityRole="button"
               accessibilityLabel="Reset seluruh filter"
@@ -234,9 +236,10 @@ const styles = StyleSheet.create({
   categoryChip: {
     flexDirection: 'row',
     alignItems: 'center',
+    minHeight: 44,
     paddingHorizontal: 12,
-    paddingVertical: 7,
-    borderRadius: 20,
+    paddingVertical: 8,
+    borderRadius: 22,
     backgroundColor: '#F8FAFC',
     borderWidth: 1,
     borderColor: '#E2E8F0',

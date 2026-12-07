@@ -31,6 +31,7 @@ interface InteractiveMapProps {
   isLocationLoading?: boolean;
   isLocationTracking?: boolean;
   useDefaultGoogleTiles?: boolean;
+  mapHeight?: number;
   onSelectReport: (report: Report) => void;
   setScrollEnabled?: (enabled: boolean) => void;
 }
@@ -93,6 +94,7 @@ export const InteractiveMap = forwardRef<
       isLocationLoading = false,
       isLocationTracking = false,
       useDefaultGoogleTiles = false,
+      mapHeight = 300,
       onSelectReport,
       setScrollEnabled,
     },
@@ -282,27 +284,33 @@ export const InteractiveMap = forwardRef<
       [reports, onSelectReport]
     );
 
+    const sizedHeightStyle = useMemo(
+      () => ({ height: mapHeight }),
+      [mapHeight]
+    );
+
     return (
-      <View style={styles.container}>
+      <View style={[styles.container, sizedHeightStyle]}>
         {USE_WEBVIEW_MAP ? (
           <WebViewMap
             ref={webViewMapRef}
             reports={webViewReports}
             userLocation={userLocation}
             selectedId={selectedReport?.id ?? null}
+            height={mapHeight}
             onSelect={handleWebViewSelect}
             setScrollEnabled={setScrollEnabled}
           />
         ) : (
           <View
-            style={styles.mapWrapper}
+            style={[styles.mapWrapper, sizedHeightStyle]}
             onTouchStart={() => setScrollEnabled?.(false)}
             onTouchEnd={() => setScrollEnabled?.(true)}
             onTouchCancel={() => setScrollEnabled?.(true)}
           >
             <MapView
               ref={mapRef}
-              style={styles.map}
+              style={[styles.map, sizedHeightStyle]}
               {...(!debugGoogleTiles ? { mapType: 'none' as const } : {})}
               initialRegion={DEFAULT_REGION}
               scrollEnabled={true}

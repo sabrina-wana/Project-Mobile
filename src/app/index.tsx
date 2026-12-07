@@ -1,22 +1,25 @@
-
+import { useRouter } from 'expo-router';
 import React, { useCallback, useMemo, useRef, useState } from 'react';
 import {
-  ActivityIndicator,
   Alert,
   FlatList,
-  Image,
-  KeyboardAvoidingView,
+  LayoutChangeEvent,
   ListRenderItem,
-  Modal,
   Platform,
+  Pressable,
   ScrollView,
   StyleSheet,
   Text,
-  TextInput,
   TouchableOpacity,
   useWindowDimensions,
   View,
 } from 'react-native';
+import Animated, {
+  useAnimatedStyle,
+  useReducedMotion,
+  useSharedValue,
+  withSpring,
+} from 'react-native-reanimated';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import {
   FilterBar,
@@ -24,6 +27,9 @@ import {
   InteractiveMapHandle,
   OfflineBanner,
   ReportCard,
+  ReportFormModal,
+  SkeletonCard,
+  SkeletonStats,
   StatsOverview,
   WatermarkedPhoto,
 } from '../components';
@@ -35,17 +41,31 @@ import {
   useReportSearch,
 } from '../hooks';
 import { useReports } from '../hooks/useReports';
-import { calculateHaversineDistance } from '../utils/haversine';
 import {
   Report,
   ReportCategory,
   ReportStatus,
   ReportUrgency,
 } from '../types/report';
+import { calculateHaversineDistance } from '../utils/haversine';
+
+const ADD_BUTTON_SPRING = { damping: 16, stiffness: 280, mass: 0.6 };
 
 export default function CivicPulseDashboard() {
-  const { width } = useWindowDimensions();
+  const router = useRouter();
+  const { width, height } = useWindowDimensions();
+  const isLandscape = width > height;
   const isTablet = width >= 768;
+  const numColumns = isLandscape || isTablet ? 2 : 1;
+  const mapHeight = isLandscape
+    ? Math.min(200, Math.max(150, Math.round(height * 0.4)))
+    : 300;
+
+  const reduceMotion = useReducedMotion();
+  const addButtonScale = useSharedValue(1);
+  const addButtonAnimatedStyle = useAnimatedStyle(() => ({
+    transform: [{ scale: addButtonScale.value }],
+  }));
 
   // Mengambil state & action dari Custom Hook
   const {
@@ -61,7 +81,6 @@ export default function CivicPulseDashboard() {
     selectReport,
     setCategoryFilter,
     setStatusFilter,
-    setSearchQuery,
     resetFilters,
     refresh,
   } = useReports(true);
@@ -85,7 +104,6 @@ export default function CivicPulseDashboard() {
   const { searchInput, onSearchChange, clearSearch } = useReportSearch();
   const {
     takePhoto,
-    pickFromGallery,
     loading: isPhotoCapturing,
     error: photoError,
     watermarkProps,
@@ -98,29 +116,22 @@ export default function CivicPulseDashboard() {
   const [newDesc, setNewDesc] = useState('');
   const [newCategory, setNewCategory] =
     useState<ReportCategory>('road_damage');
-  const [newUrgency, setNewUrgency] =
-    useState<ReportUrgency>('high');
+  const [newUrgency, setNewUrgency] = useState<ReportUrgency>('high');
   const [newAddress, setNewAddress] = useState('');
   const [newLat, setNewLat] = useState('-7.9600');
   const [newLng, setNewLng] = useState('112.6300');
   const [reporterName, setReporterName] = useState('');
   const [newImageUrl, setNewImageUrl] = useState<string | undefined>(undefined);
-  const [newImageAspectRatio, setNewImageAspectRatio] = useState<number>();
-  const [newCoordinateSource, setNewCoordinateSource] = useState<
-    'exif' | 'device' | null
-  >(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
-  // Status apakah filter saat ini sedang aktif
   const isFilterActive = useMemo(() => {
     return Boolean(
       (filter.category && filter.category !== 'all') ||
-      (filter.status && filter.status !== 'all') ||
-      (filter.searchQuery && filter.searchQuery.trim().length > 0)
+        (filter.status && filter.status !== 'all') ||
+        (filter.searchQuery && filter.searchQuery.trim().length > 0)
     );
   }, [filter]);
 
-  // Menghitung jumlah laporan per kategori
   const categoryCounts = useMemo(() => {
     const counts: Record<ReportCategory | 'all', number> = {
       all: reports.length,
@@ -139,7 +150,35 @@ export default function CivicPulseDashboard() {
     return counts;
   }, [reports]);
 
-  // Handler: Mengubah status laporan
+  const handleOpenModal = useCallback(() => {
+    console.log('[DEBUG] tombol lapor ditekan');
+    setIsModalOpen(true);
+  }, []);
+
+  const handleCloseModal = useCallback(() => {
+    setIsModalOpen(false);
+  }, []);
+
+  const handleClearPhoto = useCallback(() => {
+    setNewImageUrl(undefined);
+  }, []);
+
+  const handleOpenSecurity = useCallback(() => {
+    router.push('/security');
+  }, [router]);
+
+  const handleAddPressIn = useCallback(() => {
+    if (!reduceMotion) {
+      addButtonScale.value = withSpring(0.95, ADD_BUTTON_SPRING);
+    }
+  }, [addButtonScale, reduceMotion]);
+
+  const handleAddPressOut = useCallback(() => {
+    if (!reduceMotion) {
+      addButtonScale.value = withSpring(1, ADD_BUTTON_SPRING);
+    }
+  }, [addButtonScale, reduceMotion]);
+
   const handleStatusChange = useCallback(
     async (id: string, nextStatus: ReportStatus) => {
       try {
@@ -154,7 +193,6 @@ export default function CivicPulseDashboard() {
     [updateStatus]
   );
 
-  // Handler: Refresh laporan (dijeda saat offline agar tidak memunculkan error)
   const handleRefresh = useCallback(async () => {
     if (isOffline) {
       return;
@@ -162,38 +200,23 @@ export default function CivicPulseDashboard() {
     await refresh();
   }, [isOffline, refresh]);
 
-  // Handler: Reset seluruh filter termasuk kueri RxJS search pipeline
   const handleResetFilters = useCallback(() => {
     resetFilters();
     clearSearch();
   }, [resetFilters, clearSearch]);
 
-  // Handler: Ambil foto bukti ber-watermark ke sandbox lokal
   const handleAttachPhoto = useCallback(async () => {
     clearPhotoError();
     const captured = await takePhoto();
     if (captured?.uri) {
       setNewImageUrl(captured.uri);
-      setNewImageAspectRatio(undefined);
       setNewLat(captured.latitude.toFixed(6));
       setNewLng(captured.longitude.toFixed(6));
-      setNewCoordinateSource('device');
     }
   }, [clearPhotoError, takePhoto]);
 
-  const handlePickPhotoFromGallery = useCallback(async () => {
-    clearPhotoError();
-    const selected = await pickFromGallery();
-    if (selected?.uri) {
-      setNewImageUrl(selected.uri);
-      setNewImageAspectRatio(undefined);
-      setNewLat(selected.latitude.toFixed(6));
-      setNewLng(selected.longitude.toFixed(6));
-      setNewCoordinateSource(selected.coordinateSource);
-    }
-  }, [clearPhotoError, pickFromGallery]);
-
   // Handler: Memilih laporan
+
   const handleSelectReport = useCallback(
     (id: string) => {
       if (selectedReport?.id === id) {
@@ -205,14 +228,19 @@ export default function CivicPulseDashboard() {
     [selectedReport?.id, selectReport]
   );
 
-  // Handler: Ketuk lokasi kartu laporan -> pilih, fokus peta, dan scroll ke peta
+  const handleMapSelectReport = useCallback(
+    (report: Report) => {
+      selectReport(report.id);
+    },
+    [selectReport]
+  );
+
+  const handleMapContainerLayout = useCallback((event: LayoutChangeEvent) => {
+    mapOffsetYRef.current = event.nativeEvent.layout.y;
+  }, []);
+
   const handleLocationPress = useCallback(
     (report: Report) => {
-      console.log('[CivicPulseDashboard] Fokus peta ke laporan:', {
-        id: report.id,
-        title: report.title,
-        coordinate: report.location,
-      });
       selectReport(report.id);
       mapRef.current?.focusReport(report);
       flatListRef.current?.scrollToOffset({
@@ -223,12 +251,6 @@ export default function CivicPulseDashboard() {
     [selectReport]
   );
 
-  // Handler: Reset fokus peta
-  const handleClearSelection = useCallback(() => {
-    selectReport(null);
-  }, [selectReport]);
-
-  // Handler: Pengiriman Laporan Baru
   const handleCreateReport = useCallback(async () => {
     if (!newTitle.trim()) {
       Alert.alert('Perhatian', 'Judul laporan warga wajib diisi.');
@@ -266,14 +288,11 @@ export default function CivicPulseDashboard() {
         imageUrl: newImageUrl,
       });
 
-      // Reset form input
       setNewTitle('');
       setNewDesc('');
       setNewAddress('');
       setReporterName('');
       setNewImageUrl(undefined);
-      setNewImageAspectRatio(undefined);
-      setNewCoordinateSource(null);
       setIsModalOpen(false);
 
       Alert.alert(
@@ -301,12 +320,10 @@ export default function CivicPulseDashboard() {
     addReport,
   ]);
 
-  // Key extractor untuk FlatList
   const keyExtractor = useCallback((item: Report) => item.id, []);
 
-  // Item renderer untuk ReportCard
   const renderItem: ListRenderItem<Report> = useCallback(
-    ({ item }) => {
+    ({ item, index }) => {
       const distanceMeters =
         userLocation &&
         typeof item.location?.latitude === 'number' &&
@@ -317,19 +334,27 @@ export default function CivicPulseDashboard() {
           : null;
 
       return (
-        <View style={styles.cardItemWrapper}>
+        <View
+          style={
+            numColumns === 2
+              ? styles.cardItemWrapperGrid
+              : styles.cardItemWrapper
+          }
+        >
           <ReportCard
             report={item}
+            index={index}
             isSelected={selectedReport?.id === item.id}
             distanceMeters={distanceMeters}
-            onPress={() => handleSelectReport(item.id)}
-            onLocationPress={() => handleLocationPress(item)}
+            onPressReport={handleSelectReport}
+            onLocationPressReport={handleLocationPress}
             onStatusChange={handleStatusChange}
           />
         </View>
       );
     },
     [
+      numColumns,
       selectedReport?.id,
       userLocation,
       handleSelectReport,
@@ -338,7 +363,6 @@ export default function CivicPulseDashboard() {
     ]
   );
 
-  // Header gabungan FlatList
   const renderListHeader = useMemo(() => {
     return (
       <View>
@@ -349,7 +373,7 @@ export default function CivicPulseDashboard() {
               <View style={styles.sdgTag}>
                 <Text style={styles.sdgTagText}>SDG 11</Text>
               </View>
-              <Text style={styles.sdgSubText}>
+              <Text style={styles.sdgSubText} numberOfLines={1}>
                 SUSTAINABLE CITIES & COMMUNITIES
               </Text>
             </View>
@@ -360,17 +384,33 @@ export default function CivicPulseDashboard() {
             </Text>
           </View>
 
-          <TouchableOpacity
-            activeOpacity={0.85}
-            onPress={() => setIsModalOpen(true)}
-            accessible={true}
-            accessibilityRole="button"
-            accessibilityLabel="Buat Laporan Baru"
-            style={styles.heroAddButton}
-          >
-            <Text style={styles.heroAddButtonIcon}>＋</Text>
-            <Text style={styles.heroAddButtonText}>Lapor</Text>
-          </TouchableOpacity>
+          <View style={styles.heroActionsRow}>
+            <TouchableOpacity
+              activeOpacity={0.8}
+              onPress={handleOpenSecurity}
+              accessible={true}
+              accessibilityRole="button"
+              accessibilityLabel="Buka layar Sesi dan Keamanan"
+              style={styles.securityNavButton}
+            >
+              <Text style={styles.securityNavText}>🔒 Sesi</Text>
+            </TouchableOpacity>
+
+            <Animated.View style={addButtonAnimatedStyle}>
+              <Pressable
+                onPress={handleOpenModal}
+                onPressIn={handleAddPressIn}
+                onPressOut={handleAddPressOut}
+                accessible={true}
+                accessibilityRole="button"
+                accessibilityLabel="Buat Laporan Baru"
+                style={styles.heroAddButton}
+              >
+                <Text style={styles.heroAddButtonIcon}>＋</Text>
+                <Text style={styles.heroAddButtonText}>Lapor</Text>
+              </Pressable>
+            </Animated.View>
+          </View>
         </View>
 
         {/* 2. Ringkasan Status Laporan */}
@@ -380,12 +420,8 @@ export default function CivicPulseDashboard() {
           onSelectStatus={setStatusFilter}
         />
 
-        {/* 3. Interactive Map GIS - Integrasi Dilla */}
-        <View
-          onLayout={(event) => {
-            mapOffsetYRef.current = event.nativeEvent.layout.y;
-          }}
-        >
+        {/* 3. Interactive Map GIS - Responsif terhadap rotasi */}
+        <View onLayout={handleMapContainerLayout}>
           <InteractiveMap
             ref={mapRef}
             reports={filteredReports}
@@ -396,7 +432,8 @@ export default function CivicPulseDashboard() {
             permissionStatus={permissionStatus}
             isLocationLoading={isLocationLoading}
             isLocationTracking={isLocationTracking}
-            onSelectReport={(report) => selectReport(report.id)}
+            mapHeight={mapHeight}
+            onSelectReport={handleMapSelectReport}
             setScrollEnabled={setScrollEnabled}
           />
         </View>
@@ -417,13 +454,9 @@ export default function CivicPulseDashboard() {
         {/* 5. Header Seksi Daftar Laporan */}
         <View style={styles.sectionHeaderRow}>
           <View style={styles.sectionTitleWrapper}>
-            <Text style={styles.sectionHeading}>
-              Daftar Laporan Warga
-            </Text>
+            <Text style={styles.sectionHeading}>Daftar Laporan Warga</Text>
             <View style={styles.countPill}>
-              <Text style={styles.countPillText}>
-                {filteredReports.length}
-              </Text>
+              <Text style={styles.countPillText}>{filteredReports.length}</Text>
             </View>
           </View>
 
@@ -451,17 +484,27 @@ export default function CivicPulseDashboard() {
     permissionStatus,
     isLocationLoading,
     isLocationTracking,
+    mapHeight,
     categoryCounts,
     isFilterActive,
+    addButtonAnimatedStyle,
+    handleAddPressIn,
+    handleAddPressOut,
+    handleOpenModal,
+    handleOpenSecurity,
+    handleMapContainerLayout,
+    handleMapSelectReport,
     setStatusFilter,
     setCategoryFilter,
     handleResetFilters,
-    selectReport,
   ]);
 
   const listContentStyle = useMemo(
-    () => [styles.listContent, isTablet && styles.listContentTablet],
-    [isTablet]
+    () => [
+      styles.listContent,
+      (isTablet || isLandscape) && styles.listContentWide,
+    ],
+    [isLandscape, isTablet]
   );
 
   const emptyListComponent = useMemo(
@@ -470,7 +513,8 @@ export default function CivicPulseDashboard() {
         <Text style={styles.emptyIcon}>🔍</Text>
         <Text style={styles.emptyTitle}>Laporan Tidak Ditemukan</Text>
         <Text style={styles.emptySubtitle}>
-          Tidak ada laporan yang sesuai dengan kriteria filter atau pencarian Anda.
+          Tidak ada laporan yang sesuai dengan kriteria filter atau pencarian
+          Anda.
         </Text>
 
         {isFilterActive && (
@@ -507,17 +551,26 @@ export default function CivicPulseDashboard() {
         />
       ) : null}
 
-      {/* State: Loading Data Awal */}
+      {/* State: Loading Data Awal (Skeleton Loader) */}
       {isLoading && reports.length === 0 ? (
-        <View style={styles.centerContainer}>
-          <ActivityIndicator size="large" color="#0284C7" />
-          <Text style={styles.loadingTitle}>
-            Memuat Civic Pulse...
-          </Text>
-          <Text style={styles.loadingSubtitle}>
-            Menghubungkan ke Service Layer dan Single Source of Truth
-          </Text>
-        </View>
+        <ScrollView
+          showsVerticalScrollIndicator={false}
+          contentContainerStyle={listContentStyle}
+        >
+          <View style={styles.skeletonHeroStub} />
+          <SkeletonStats />
+          <View
+            style={
+              numColumns === 2
+                ? styles.skeletonGridTwoCol
+                : styles.skeletonGridSingle
+            }
+          >
+            <SkeletonCard compact={numColumns === 2} />
+            <SkeletonCard compact={numColumns === 2} />
+            <SkeletonCard compact={numColumns === 2} />
+          </View>
+        </ScrollView>
       ) : error && reports.length === 0 ? (
         <View style={styles.centerContainer}>
           <Text style={styles.errorIcon}>⚠️</Text>
@@ -536,8 +589,13 @@ export default function CivicPulseDashboard() {
         </View>
       ) : (
         <FlatList
+          key={`reports-grid-${numColumns}`}
           ref={flatListRef}
           data={filteredReports}
+          numColumns={numColumns}
+          columnWrapperStyle={
+            numColumns === 2 ? styles.columnWrapper : undefined
+          }
           keyExtractor={keyExtractor}
           renderItem={renderItem}
           ListHeaderComponent={renderListHeader}
@@ -557,297 +615,34 @@ export default function CivicPulseDashboard() {
         />
       )}
 
-      {/* Modal Form: Buat Laporan Warga Baru */}
-      <Modal
+      <ReportFormModal
         visible={isModalOpen}
-        animationType="slide"
-        transparent={true}
-        onRequestClose={() => setIsModalOpen(false)}
-      >
-        <KeyboardAvoidingView
-          behavior={Platform.OS === 'ios' ? 'padding' : undefined}
-          style={styles.modalOverlay}
-        >
-          <View style={[styles.modalCard, isTablet && styles.modalCardTablet]}>
-            {/* Modal Header */}
-            <View style={styles.modalHeader}>
-              <View>
-                <Text style={styles.modalHeading}>
-                  Buat Laporan Warga
-                </Text>
-                <Text style={styles.modalSubheading}>
-                  Kontribusi untuk Ketangguhan Kota (SDG 11)
-                </Text>
-              </View>
+        title={newTitle}
+        description={newDesc}
+        category={newCategory}
+        urgency={newUrgency}
+        address={newAddress}
+        latitude={newLat}
+        longitude={newLng}
+        reporterName={reporterName}
+        imageUrl={newImageUrl}
+        isPhotoCapturing={isPhotoCapturing}
+        photoError={photoError}
+        isSubmitting={isSubmitting}
+        onChangeTitle={setNewTitle}
+        onChangeDescription={setNewDesc}
+        onSelectCategory={setNewCategory}
+        onSelectUrgency={setNewUrgency}
+        onChangeAddress={setNewAddress}
+        onChangeLatitude={setNewLat}
+        onChangeLongitude={setNewLng}
+        onChangeReporterName={setReporterName}
+        onAttachPhoto={handleAttachPhoto}
+        onClearPhoto={handleClearPhoto}
+        onClose={handleCloseModal}
+        onSubmit={handleCreateReport}
+      />
 
-              <TouchableOpacity
-                onPress={() => setIsModalOpen(false)}
-                accessible={true}
-                accessibilityRole="button"
-                accessibilityLabel="Tutup formulir"
-                style={styles.modalCloseButton}
-              >
-                <Text style={styles.modalCloseText}>✕</Text>
-              </TouchableOpacity>
-            </View>
-
-            {/* Modal Body Scroll */}
-            <ScrollView
-              showsVerticalScrollIndicator={false}
-              contentContainerStyle={styles.modalScrollContent}
-            >
-              {/* 1. Judul Laporan */}
-              <Text style={styles.formLabel}>Judul Laporan *</Text>
-              <TextInput
-                style={styles.formInput}
-                placeholder="Contoh: Tanggul Jebol di Kawasan Blimbing"
-                placeholderTextColor="#94A3B8"
-                value={newTitle}
-                onChangeText={setNewTitle}
-              />
-
-              {/* 2. Deskripsi Detail */}
-              <Text style={styles.formLabel}>
-                Deskripsi Situasi / Kerusakan
-              </Text>
-              <TextInput
-                style={[styles.formInput, styles.formTextArea]}
-                placeholder="Jelaskan kondisi di lapangan secara spesifik..."
-                placeholderTextColor="#94A3B8"
-                multiline
-                numberOfLines={3}
-                value={newDesc}
-                onChangeText={setNewDesc}
-              />
-
-              {/* 3. Pilihan Kategori */}
-              <Text style={styles.formLabel}>
-                Kategori Bencana / Fasilitas *
-              </Text>
-              <View style={styles.formCategoryRow}>
-                {(
-                  [
-                    { key: 'road_damage', label: '🚧 Jalan' },
-                    { key: 'flood', label: '🌊 Banjir' },
-                    { key: 'landslide', label: '⚠️ Longsor' },
-                    { key: 'public_facility', label: '💡 Fasilitas' },
-                  ] as { key: ReportCategory; label: string }[]
-                ).map((cat) => {
-                  const isSelected = newCategory === cat.key;
-
-                  return (
-                    <TouchableOpacity
-                      key={cat.key}
-                      style={[
-                        styles.formCategoryChip,
-                        isSelected && styles.formCategoryChipActive,
-                      ]}
-                      onPress={() => setNewCategory(cat.key)}
-                    >
-                      <Text
-                        style={[
-                          styles.formCategoryChipText,
-                          isSelected && styles.formCategoryChipTextActive,
-                        ]}
-                      >
-                        {cat.label}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-
-              {/* 4. Tingkat Urgensi */}
-              <Text style={styles.formLabel}>Tingkat Urgensi *</Text>
-              <View style={styles.formUrgencyRow}>
-                {(
-                  [
-                    { key: 'low', label: 'Rendah', color: '#64748B' },
-                    { key: 'medium', label: 'Sedang', color: '#CA8A04' },
-                    { key: 'high', label: 'Tinggi', color: '#EA580C' },
-                    { key: 'critical', label: 'Kritis', color: '#DC2626' },
-                  ] as {
-                    key: ReportUrgency;
-                    label: string;
-                    color: string;
-                  }[]
-                ).map((urg) => {
-                  const isSelected = newUrgency === urg.key;
-
-                  return (
-                    <TouchableOpacity
-                      key={urg.key}
-                      style={[
-                        styles.formUrgencyChip,
-                        isSelected && {
-                          backgroundColor: urg.color,
-                          borderColor: urg.color,
-                        },
-                      ]}
-                      onPress={() => setNewUrgency(urg.key)}
-                    >
-                      <Text
-                        style={[
-                          styles.formUrgencyText,
-                          isSelected && styles.formUrgencyTextActive,
-                        ]}
-                      >
-                        {urg.label}
-                      </Text>
-                    </TouchableOpacity>
-                  );
-                })}
-              </View>
-
-              {/* 5. Alamat / Patokan Lokasi */}
-              <Text style={styles.formLabel}>
-                Alamat / Patokan Lapangan
-              </Text>
-              <TextInput
-                style={styles.formInput}
-                placeholder="Contoh: Jl. Soekarno Hatta No. 45"
-                placeholderTextColor="#94A3B8"
-                value={newAddress}
-                onChangeText={setNewAddress}
-              />
-
-              {/* 6. Koordinat Spasial */}
-              <Text style={styles.formLabel}>
-                Koordinat Spasial LBS (Lat, Lng) *
-              </Text>
-              <View style={styles.formCoordRow}>
-                <View style={styles.formCoordCol}>
-                  <TextInput
-                    style={styles.formInput}
-                    placeholder="Latitude"
-                    placeholderTextColor="#94A3B8"
-                    value={newLat}
-                    onChangeText={setNewLat}
-                    keyboardType="numeric"
-                  />
-                </View>
-
-                <View style={styles.formCoordCol}>
-                  <TextInput
-                    style={styles.formInput}
-                    placeholder="Longitude"
-                    placeholderTextColor="#94A3B8"
-                    value={newLng}
-                    onChangeText={setNewLng}
-                    keyboardType="numeric"
-                  />
-                </View>
-              </View>
-
-              {/* 7. Foto Bukti Laporan (Sandbox Lokal) */}
-              <Text style={styles.formLabel}>
-                Foto Bukti Lapangan (Opsional)
-              </Text>
-              <View style={styles.photoActionRow}>
-                <TouchableOpacity
-                  style={styles.photoCaptureButton}
-                  onPress={handleAttachPhoto}
-                  disabled={isPhotoCapturing || isSubmitting}
-                  accessible={true}
-                  accessibilityRole="button"
-                  accessibilityLabel="Ambil foto bukti laporan"
-                >
-                  <Text style={styles.photoCaptureText}>
-                    {isPhotoCapturing ? 'Menyiapkan Foto...' : '📷 Ambil Foto Ber-Watermark'}
-                  </Text>
-                </TouchableOpacity>
-                <TouchableOpacity
-                  style={styles.photoCaptureButton}
-                  onPress={handlePickPhotoFromGallery}
-                  disabled={isPhotoCapturing || isSubmitting}
-                  accessible={true}
-                  accessibilityRole="button"
-                  accessibilityLabel="Pilih foto dari galeri"
-                >
-                  <Text style={styles.photoCaptureText}>Pilih Galeri</Text>
-                </TouchableOpacity>
-                {newImageUrl ? (
-                  <TouchableOpacity
-                    style={styles.photoClearButton}
-                    onPress={() => {
-                      setNewImageUrl(undefined);
-                      setNewImageAspectRatio(undefined);
-                      setNewCoordinateSource(null);
-                    }}
-                  >
-                    <Text style={styles.photoClearText}>Hapus</Text>
-                  </TouchableOpacity>
-                ) : null}
-              </View>
-              {photoError ? (
-                <Text style={styles.photoErrorText}>{photoError}</Text>
-              ) : null}
-              {newImageUrl ? (
-                <Image
-                  source={{ uri: newImageUrl }}
-                  style={[
-                    styles.modalPhotoPreview,
-                    { aspectRatio: newImageAspectRatio ?? 4 / 3 },
-                  ]}
-                  resizeMode="contain"
-                  onLoad={({ nativeEvent }) => {
-                    const { width: imageWidth, height: imageHeight } =
-                      nativeEvent.source;
-                    if (imageWidth > 0 && imageHeight > 0) {
-                      setNewImageAspectRatio(imageWidth / imageHeight);
-                    }
-                  }}
-                />
-              ) : null}
-              {newImageUrl ? (
-                <>
-                  <Text style={styles.photoStorageText}>
-                    Foto tersimpan di penyimpanan aplikasi.
-                  </Text>
-                  {newCoordinateSource === 'device' ? (
-                    <Text style={styles.photoStorageText}>
-                      Koordinat memakai posisi perangkat saat ini.
-                    </Text>
-                  ) : null}
-                </>
-              ) : null}
-
-              {/* 8. Nama Pelapor */}
-              <Text style={styles.formLabel}>
-                Nama Pelapor (Kosongkan jika Anonim)
-              </Text>
-              <TextInput
-                style={styles.formInput}
-                placeholder="Nama Anda atau Komunitas"
-                placeholderTextColor="#94A3B8"
-                value={reporterName}
-                onChangeText={setReporterName}
-              />
-            </ScrollView>
-
-            {/* Modal Actions */}
-            <View style={styles.modalFooter}>
-              <TouchableOpacity
-                style={styles.modalCancelButton}
-                onPress={() => setIsModalOpen(false)}
-                disabled={isSubmitting}
-              >
-                <Text style={styles.modalCancelText}>Batal</Text>
-              </TouchableOpacity>
-
-              <TouchableOpacity
-                style={styles.modalSubmitButton}
-                onPress={handleCreateReport}
-                disabled={isSubmitting}
-              >
-                <Text style={styles.modalSubmitText}>
-                  {isSubmitting ? 'Mengirim...' : 'Kirim Laporan'}
-                </Text>
-              </TouchableOpacity>
-            </View>
-          </View>
-        </KeyboardAvoidingView>
-      </Modal>
     </SafeAreaView>
   );
 }
@@ -860,15 +655,18 @@ const styles = StyleSheet.create({
   heroBanner: {
     backgroundColor: '#0284C7',
     paddingHorizontal: 16,
-    paddingTop: 16,
-    paddingBottom: 16,
+    paddingTop: 14,
+    paddingBottom: 14,
     flexDirection: 'row',
     justifyContent: 'space-between',
     alignItems: 'center',
+    flexWrap: 'wrap',
+    gap: 10,
   },
   bannerInfo: {
     flex: 1,
-    paddingRight: 12,
+    minWidth: 190,
+    paddingRight: 8,
   },
   badgeSdgRow: {
     flexDirection: 'row',
@@ -892,6 +690,7 @@ const styles = StyleSheet.create({
     fontWeight: '700',
     color: '#E0F2FE',
     letterSpacing: 0.5,
+    flexShrink: 1,
   },
   heroTitle: {
     fontSize: 20,
@@ -905,10 +704,34 @@ const styles = StyleSheet.create({
     marginTop: 2,
     lineHeight: 15,
   },
+  heroActionsRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    gap: 8,
+  },
+  securityNavButton: {
+    minHeight: 44,
+    minWidth: 68,
+    backgroundColor: 'rgba(15, 23, 42, 0.25)',
+    borderWidth: 1,
+    borderColor: 'rgba(255, 255, 255, 0.4)',
+    paddingHorizontal: 12,
+    borderRadius: 12,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  securityNavText: {
+    fontSize: 12,
+    fontWeight: '700',
+    color: '#FFFFFF',
+  },
   heroAddButton: {
+    minHeight: 44,
+    minWidth: 84,
     backgroundColor: '#FFFFFF',
     flexDirection: 'row',
     alignItems: 'center',
+    justifyContent: 'center',
     paddingHorizontal: 14,
     paddingVertical: 10,
     borderRadius: 12,
@@ -921,13 +744,13 @@ const styles = StyleSheet.create({
   heroAddButtonIcon: {
     fontSize: 16,
     fontWeight: '800',
-    color: '#0284C7',
+    color: '#0369A1',
     marginRight: 4,
   },
   heroAddButtonText: {
     fontSize: 13,
     fontWeight: '800',
-    color: '#0284C7',
+    color: '#0369A1',
   },
   sectionHeaderRow: {
     flexDirection: 'row',
@@ -974,31 +797,43 @@ const styles = StyleSheet.create({
   listContent: {
     paddingBottom: 24,
   },
-  listContentTablet: {
-    maxWidth: 800,
+  listContentWide: {
+    maxWidth: 1024,
     alignSelf: 'center',
     width: '100%',
   },
+  columnWrapper: {
+    paddingHorizontal: 16,
+    gap: 12,
+    alignItems: 'flex-start',
+  },
   cardItemWrapper: {
     paddingHorizontal: 16,
+  },
+  cardItemWrapperGrid: {
+    flex: 1,
+  },
+  skeletonHeroStub: {
+    height: 80,
+    backgroundColor: '#0284C7',
+    marginBottom: 4,
+  },
+  skeletonGridSingle: {
+    paddingHorizontal: 16,
+    marginTop: 8,
+  },
+  skeletonGridTwoCol: {
+    paddingHorizontal: 16,
+    marginTop: 8,
+    flexDirection: 'row',
+    flexWrap: 'wrap',
+    gap: 12,
   },
   centerContainer: {
     flex: 1,
     justifyContent: 'center',
     alignItems: 'center',
     padding: 24,
-  },
-  loadingTitle: {
-    fontSize: 15,
-    fontWeight: '700',
-    color: '#0F172A',
-    marginTop: 12,
-  },
-  loadingSubtitle: {
-    fontSize: 12,
-    color: '#64748B',
-    marginTop: 4,
-    textAlign: 'center',
   },
   errorIcon: {
     fontSize: 32,
@@ -1017,10 +852,12 @@ const styles = StyleSheet.create({
     marginBottom: 16,
   },
   retryButton: {
-    backgroundColor: '#0284C7',
+    minHeight: 44,
+    backgroundColor: '#0369A1',
     paddingHorizontal: 18,
-    paddingVertical: 9,
+    paddingVertical: 10,
     borderRadius: 8,
+    justifyContent: 'center',
   },
   retryButtonText: {
     color: '#FFFFFF',
@@ -1044,238 +881,26 @@ const styles = StyleSheet.create({
   },
   emptySubtitle: {
     fontSize: 12,
-    color: '#64748B',
+    color: '#475569',
     textAlign: 'center',
     marginTop: 4,
     marginBottom: 14,
     maxWidth: 280,
   },
   emptyResetButton: {
+    minHeight: 44,
     backgroundColor: '#F1F5F9',
-    paddingHorizontal: 14,
-    paddingVertical: 7,
+    paddingHorizontal: 16,
+    paddingVertical: 10,
     borderRadius: 8,
     borderWidth: 1,
-    borderColor: '#E2E8F0',
+    borderColor: '#CBD5E1',
+    justifyContent: 'center',
   },
   emptyResetText: {
     fontSize: 12,
     fontWeight: '700',
-    color: '#0284C7',
-  },
-  modalOverlay: {
-    flex: 1,
-    backgroundColor: 'rgba(15, 23, 42, 0.6)',
-    justifyContent: 'center',
-    alignItems: 'center',
-    padding: 16,
-  },
-  modalCard: {
-    backgroundColor: '#FFFFFF',
-    borderRadius: 20,
-    width: '100%',
-    maxHeight: '85%',
-    overflow: 'hidden',
-    shadowColor: '#000',
-    shadowOffset: { width: 0, height: 8 },
-    shadowOpacity: 0.25,
-    shadowRadius: 16,
-    elevation: 8,
-  },
-  modalCardTablet: {
-    maxWidth: 540,
-  },
-  modalHeader: {
-    flexDirection: 'row',
-    justifyContent: 'space-between',
-    alignItems: 'flex-start',
-    paddingHorizontal: 18,
-    paddingTop: 18,
-    paddingBottom: 12,
-    borderBottomWidth: 1,
-    borderBottomColor: '#F1F5F9',
-  },
-  modalHeading: {
-    fontSize: 17,
-    fontWeight: '800',
-    color: '#0F172A',
-  },
-  modalSubheading: {
-    fontSize: 11,
-    color: '#64748B',
-    marginTop: 2,
-  },
-  modalCloseButton: {
-    padding: 4,
-  },
-  modalCloseText: {
-    fontSize: 16,
-    fontWeight: '700',
-    color: '#94A3B8',
-  },
-  modalScrollContent: {
-    padding: 18,
-  },
-  formLabel: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#334155',
-    marginBottom: 5,
-    marginTop: 8,
-  },
-  formInput: {
-    backgroundColor: '#F8FAFC',
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    borderRadius: 10,
-    paddingHorizontal: 12,
-    paddingVertical: 9,
-    fontSize: 13,
-    color: '#0F172A',
-  },
-  formTextArea: {
-    height: 65,
-    textAlignVertical: 'top',
-  },
-  formCategoryRow: {
-    flexDirection: 'row',
-    gap: 6,
-    marginBottom: 4,
-  },
-  formCategoryChip: {
-    flex: 1,
-    paddingVertical: 7,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    backgroundColor: '#F8FAFC',
-    alignItems: 'center',
-  },
-  formCategoryChipActive: {
-    backgroundColor: '#0284C7',
-    borderColor: '#0284C7',
-  },
-  formCategoryChipText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#475569',
-  },
-  formCategoryChipTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-  },
-  formUrgencyRow: {
-    flexDirection: 'row',
-    gap: 6,
-    marginBottom: 4,
-  },
-  formUrgencyChip: {
-    flex: 1,
-    paddingVertical: 6,
-    borderRadius: 8,
-    borderWidth: 1,
-    borderColor: '#E2E8F0',
-    backgroundColor: '#F8FAFC',
-    alignItems: 'center',
-  },
-  formUrgencyText: {
-    fontSize: 11,
-    fontWeight: '600',
-    color: '#64748B',
-  },
-  formUrgencyTextActive: {
-    color: '#FFFFFF',
-    fontWeight: '700',
-  },
-  formCoordRow: {
-    flexDirection: 'row',
-    gap: 8,
-  },
-  formCoordCol: {
-    flex: 1,
-  },
-  modalFooter: {
-    flexDirection: 'row',
-    justifyContent: 'flex-end',
-    gap: 10,
-    paddingHorizontal: 18,
-    paddingVertical: 14,
-    borderTopWidth: 1,
-    borderTopColor: '#F1F5F9',
-    backgroundColor: '#FAFAFC',
-  },
-  modalCancelButton: {
-    paddingHorizontal: 14,
-    paddingVertical: 9,
-    borderRadius: 8,
-  },
-  modalCancelText: {
-    fontSize: 13,
-    fontWeight: '600',
-    color: '#64748B',
-  },
-  modalSubmitButton: {
-    backgroundColor: '#0284C7',
-    paddingHorizontal: 18,
-    paddingVertical: 9,
-    borderRadius: 8,
-    shadowColor: '#0284C7',
-    shadowOffset: { width: 0, height: 2 },
-    shadowOpacity: 0.25,
-    shadowRadius: 4,
-    elevation: 3,
-  },
-  modalSubmitText: {
-    fontSize: 13,
-    fontWeight: '700',
-    color: '#FFFFFF',
-  },
-  photoActionRow: {
-    flexDirection: 'row',
-    alignItems: 'center',
-    gap: 8,
-    marginBottom: 8,
-  },
-  photoCaptureButton: {
-    flex: 1,
-    backgroundColor: '#E0F2FE',
-    borderWidth: 1,
-    borderColor: '#BAE6FD',
-    borderRadius: 10,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-    alignItems: 'center',
-  },
-  photoCaptureText: {
-    fontSize: 12,
-    fontWeight: '700',
     color: '#0369A1',
   },
-  photoClearButton: {
-    backgroundColor: '#FEE2E2',
-    borderRadius: 10,
-    paddingVertical: 10,
-    paddingHorizontal: 12,
-  },
-  photoClearText: {
-    fontSize: 12,
-    fontWeight: '700',
-    color: '#B91C1C',
-  },
-  photoErrorText: {
-    fontSize: 11,
-    color: '#B45309',
-    marginBottom: 6,
-  },
-  modalPhotoPreview: {
-    width: '100%',
-    borderRadius: 10,
-    backgroundColor: '#E2E8F0',
-    marginBottom: 8,
-  },
-  photoStorageText: {
-    fontSize: 11,
-    color: '#64748B',
-    marginBottom: 4,
-  },
+
 });

@@ -7,7 +7,12 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { StyleSheet, View } from 'react-native';
+import {
+  LayoutChangeEvent,
+  StyleSheet,
+  useWindowDimensions,
+  View,
+} from 'react-native';
 import { WebView, WebViewMessageEvent } from 'react-native-webview';
 import { LocationCoordinate } from '../types/location';
 
@@ -28,6 +33,7 @@ export interface WebViewMapProps {
   reports: WebViewMapReport[];
   userLocation?: LocationCoordinate | null;
   selectedId?: string | null;
+  height?: number;
   onSelect: (id: string) => void;
   setScrollEnabled?: (enabled: boolean) => void;
 }
@@ -291,12 +297,15 @@ const LEAFLET_HTML = `<!DOCTYPE html>
               } else if (msg.type === 'FLY_TO' && msg.payload && msg.payload.id) {
                 currentState.selectedId = msg.payload.id;
                 renderFallbackCanvas();
+              } else if (msg.type === 'INVALIDATE_SIZE') {
+                renderFallbackCanvas();
               }
             } catch (e) {}
           }
 
           window.__APPLY_RN_MAP_DATA__ = applyFallbackData;
           window.__HANDLE_RN_MESSAGE__ = handleFallbackMessage;
+          window.addEventListener('resize', renderFallbackCanvas);
           window.addEventListener('message', function (event) {
             handleFallbackMessage(event.data);
           });
@@ -504,6 +513,13 @@ const LEAFLET_HTML = `<!DOCTYPE html>
                   duration: 0.7
                 });
               }
+            } else if (msg.type === 'INVALIDATE_SIZE') {
+              var prevCenter = map.getCenter();
+              var prevZoom = map.getZoom();
+              map.invalidateSize({ pan: false, animate: false });
+              map.setView(prevCenter, prevZoom, { animate: false });
+              renderMarkers(currentState.reports, currentState.selectedId);
+              renderUserLocation(currentState.userLocation);
             }
           } catch (e) {
             if (window.ReactNativeWebView) {
@@ -516,6 +532,13 @@ const LEAFLET_HTML = `<!DOCTYPE html>
 
         window.__APPLY_RN_MAP_DATA__ = applySyncData;
         window.__HANDLE_RN_MESSAGE__ = handleIncomingMessage;
+
+        window.addEventListener('resize', function () {
+          var prevCenter = map.getCenter();
+          var prevZoom = map.getZoom();
+          map.invalidateSize({ pan: false, animate: false });
+          map.setView(prevCenter, prevZoom, { animate: false });
+        });
 
         window.addEventListener('message', function (event) {
           handleIncomingMessage(event.data);
@@ -544,6 +567,7 @@ export const WebViewMap = forwardRef<WebViewMapHandle, WebViewMapProps>(
       reports,
       userLocation = null,
       selectedId = null,
+      height = 300,
       onSelect,
       setScrollEnabled,
     },
@@ -551,6 +575,9 @@ export const WebViewMap = forwardRef<WebViewMapHandle, WebViewMapProps>(
   ) => {
     const webViewRef = useRef<WebView>(null);
     const [isMapReady, setIsMapReady] = useState(false);
+    const { width: windowWidth, height: windowHeight } = useWindowDimensions();
+    const [containerWidth, setContainerWidth] = useState<number>(0);
+    const invalidateTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
     const normalizedReports = useMemo(
       () =>
@@ -618,6 +645,35 @@ export const WebViewMap = forwardRef<WebViewMapHandle, WebViewMapProps>(
       }
     }, [isMapReady, sendSyncToWebView]);
 
+    const sendInvalidateSizeToWebView = useCallback(() => {
+      if (!webViewRef.current || !isMapReady) return;
+      webViewRef.current.postMessage(
+        JSON.stringify({ type: 'INVALIDATE_SIZE' })
+      );
+    }, [isMapReady]);
+
+    useEffect(() => {
+      if (!isMapReady) return;
+      if (invalidateTimerRef.current !== null) {
+        clearTimeout(invalidateTimerRef.current);
+      }
+      invalidateTimerRef.current = setTimeout(() => {
+        sendInvalidateSizeToWebView();
+      }, 120);
+
+      return () => {
+        if (invalidateTimerRef.current !== null) {
+          clearTimeout(invalidateTimerRef.current);
+          invalidateTimerRef.current = null;
+        }
+      };
+    }, [isMapReady, windowWidth, windowHeight, height, containerWidth, sendInvalidateSizeToWebView]);
+
+    const handleContainerLayout = useCallback((event: LayoutChangeEvent) => {
+      const nextWidth = Math.round(event.nativeEvent.layout.width);
+      setContainerWidth((prev) => (prev !== nextWidth ? nextWidth : prev));
+    }, []);
+
     useImperativeHandle(
       ref,
       () => ({
@@ -658,16 +714,26 @@ export const WebViewMap = forwardRef<WebViewMapHandle, WebViewMapProps>(
       [normalizedReports.length, onSelect, sendSyncToWebView]
     );
 
+    const containerSizedStyle = useMemo(
+      () => [styles.container, { height }],
+      [height]
+    );
+    const webviewSizedStyle = useMemo(
+      () => [styles.webview, { height }],
+      [height]
+    );
+
     return (
       <View
-        style={styles.container}
+        style={containerSizedStyle}
+        onLayout={handleContainerLayout}
         onTouchStart={() => setScrollEnabled?.(false)}
         onTouchEnd={() => setScrollEnabled?.(true)}
         onTouchCancel={() => setScrollEnabled?.(true)}
       >
         <WebView
           ref={webViewRef}
-          style={styles.webview}
+          style={webviewSizedStyle}
           source={{ html: LEAFLET_HTML }}
           originWhitelist={['*']}
           javaScriptEnabled={true}

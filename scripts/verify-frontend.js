@@ -17,7 +17,7 @@ const path = require('path');
 console.log('================================================================');
 console.log('CIVIC PULSE — FRONTEND & PERFORMANCE VERIFICATION');
 console.log('Role: Naila (Lead Frontend & Performance Specialist)');
-console.log('Milestone: Pertemuan 9 — Milestone 1 (Dashboard UI & Performance)');
+console.log('Milestone: Pertemuan 12 — Milestone 4 (Responsif, Animasi & Aksesibilitas)');
 console.log('================================================================\n');
 
 let passedTests = 0;
@@ -91,7 +91,70 @@ assert(mapCode.includes('react-native-maps'), 'Placeholder mengomunikasikan kesi
 assert(mapCode.includes('selectedReport'), 'MapPlaceholder menerima selectedReport untuk callout');
 assert(reportCardCode.includes('location.latitude'), 'ReportCard memvisualisasikan koordinat geografis');
 
+// 6. Verifikasi Milestone 4 (Responsivitas, Reanimated, Skeleton & Aksesibilitas)
+console.log('\n--- Test 6: Milestone 4 — Responsive Layout, Animations, Skeleton & Accessibility ---');
+const m4Files = [
+  'SkeletonCard.tsx',
+  'SkeletonStats.tsx',
+  'ReportFormModal.tsx',
+  'OfflineBanner.tsx',
+];
+m4Files.forEach((file) => {
+  assert(
+    fs.existsSync(path.join(componentsDir, file)),
+    `Komponen Milestone 4 ${file} tersedia di src/components/`
+  );
+});
+
+assert(
+  indexTs.includes("export * from './SkeletonCard'") &&
+    indexTs.includes("export * from './SkeletonStats'") &&
+    indexTs.includes("export * from './ReportFormModal'") &&
+    indexTs.includes("export * from './OfflineBanner'"),
+  'Komponen Milestone 4 diekspor pada src/components/index.ts'
+);
+
+const skeletonCardCode = fs.readFileSync(path.join(componentsDir, 'SkeletonCard.tsx'), 'utf-8');
+const skeletonStatsCode = fs.readFileSync(path.join(componentsDir, 'SkeletonStats.tsx'), 'utf-8');
+const reportFormModalCode = fs.readFileSync(path.join(componentsDir, 'ReportFormModal.tsx'), 'utf-8');
+const offlineBannerCode = fs.readFileSync(path.join(componentsDir, 'OfflineBanner.tsx'), 'utf-8');
+
+assert(
+  skeletonCardCode.includes('React.memo(SkeletonCardComponent)') &&
+    skeletonStatsCode.includes('React.memo(SkeletonStatsComponent)') &&
+    reportFormModalCode.includes('React.memo(ReportFormModalComponent)') &&
+    offlineBannerCode.includes('React.memo(OfflineBannerComponent)'),
+  'Seluruh komponen baru Milestone 4 dioptimasi dengan React.memo'
+);
+
+assert(
+  appIndexCode.includes('useWindowDimensions') &&
+    appIndexCode.includes('numColumns={numColumns}') &&
+    appIndexCode.includes('key={`reports-grid-${numColumns}`}'),
+  'App Index memakai useWindowDimensions dan FlatList numColumns responsif dengan key dinamis'
+);
+
+assert(
+  reportCardCode.includes('useReducedMotion') &&
+    reportCardCode.includes('withSpring') &&
+    reportCardCode.includes('FadeInDown') &&
+    offlineBannerCode.includes('useReducedMotion') &&
+    skeletonCardCode.includes('cancelAnimation'),
+  'Animasi Reanimated menerapkan UI thread worklets, Reduce Motion, dan cancelAnimation'
+);
+
+assert(
+  reportFormModalCode.includes('KeyboardAvoidingView') &&
+    reportFormModalCode.includes("keyboardShouldPersistTaps=\"handled\"") &&
+    reportFormModalCode.includes('accessibilityState'),
+  'ReportFormModal menangani keyboard Android/iOS, ScrollView taps, dan accessibilityState'
+);
+
 console.log('\n================================================================');
 console.log(`HASIL VERIFIKASI: ${passedTests}/${totalTests} Pengujian Berhasil Lolos 100%!`);
 console.log('UI Dashboard Civic Pulse siap dijalankan dan diuji.');
 console.log('================================================================\n');
+
+if (passedTests !== totalTests) {
+  process.exit(1);
+}

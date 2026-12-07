@@ -12,6 +12,7 @@ export interface ReporterProfile {
   name: string;
   role: 'citizen' | 'volunteer' | 'responder';
   district?: string;
+  isAnonymous?: boolean;
 }
 
 export interface SignInPayload {
